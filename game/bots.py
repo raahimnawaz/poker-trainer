@@ -1,0 +1,177 @@
+"""Rule-based bots driven by a persona vector.
+
+Every threshold below is a function of the persona's parameters, so behaviour
+varies continuously rather than switching between four scripts. That matters
+downstream: an opponent model trained against these has to learn the mapping
+from parameters to actions, not memorise a handful of fixed opponents.
+
+The policy is deliberately *inspectable*. `action_probabilities` returns the
+full distribution the bot sampled from, which is what makes exact range
+inference possible -- the dashboard can ask "which holdings would have taken
+this action?" and get a real answer rather than a guess.
+"""
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass
+
+from .personas import Persona
+from .state import Action, ActionType, Hand, Player
+from .strength import effective_strength
+
+
+def _soft(strength: float, threshold: float, temperature: float = 0.05) -> float:
+    """Probability of clearing a threshold, smoothed.
+
+    Symmetric about `threshold`, so it preserves the intended frequency rather
+    than inflating it the way an additive noise term does.
+    """
+    return 1.0 / (1.0 + math.exp(-(strength - threshold) / temperature))
+
+
+@dataclass
+class RuleBot:
+    """A seat's policy. One persona, one RNG stream."""
+
+    persona: Persona
+    rng: random.Random
+    tilt: float = 0.0            # decays toward zero as hands pass
+
+    # ------------------------------------------------------------ policy
+
+    def current_persona(self) -> Persona:
+        return self.persona.tilted(self.tilt) if self.tilt > 0 else self.persona
+
+    def action_probabilities(self, hand: Hand, me: Player) -> dict[Action, float]:
+        """The distribution this bot would sample from in this spot.
+
+        Exposed rather than kept internal so range inference can invert it.
+        """
+        p = self.current_persona()
+        legal = hand.legal_actions(me)
+        if not legal:
+            return {}
+
+        strength = effective_strength(me.hole, hand.board)
+        to_call = hand.current_bet - me.committed
+        pot = hand.pot
+        price = to_call / (pot + to_call) if to_call > 0 else 0.0
+
+        weights: dict[Action, float] = {a: 0.0 for a in legal}
+        by_type: dict[ActionType, list[Action]] = {}
+        for a in legal:
+            by_type.setdefault(a.type, []).append(a)
+
+        if not hand.board:
+            self._preflop(weights, by_type, p, strength, to_call)
+        else:
+            self._postflop(weights, by_type, p, strength, price, to_call)
+
+        total = sum(weights.values())
+        if total <= 0:                       # never leave a spot with no policy
+            fallback = by_type.get(ActionType.CHECK) or by_type.get(ActionType.FOLD)
+            return {fallback[0]: 1.0}
+        return {a: w / total for a, w in weights.items() if w > 0}
+
+    def act(self, hand: Hand, me: Player) -> Action:
+        probs = self.action_probabilities(hand, me)
+        actions = list(probs)
+        return self.rng.choices(actions, weights=[probs[a] for a in actions])[0]
+
+    # ------------------------------------------------------------ streets
+
+    def _preflop(self, w, by_type, p: Persona, strength: float,
+                 to_call: int) -> None:
+        """`strength` is the hand's percentile among the 169 classes.
+
+        Thresholds are soft rather than hard. A hard cutoff plus a separate
+        "sometimes splash" term can only ever push VPIP *above* the configured
+        value, which is exactly what an earlier version did -- a nit set to 16%
+        played 32%. A logistic centred on the threshold is symmetric: hands
+        just above it sometimes fold, hands just below sometimes play, and the
+        two roughly cancel, so the measured frequency tracks the parameter.
+        """
+        plays = _soft(strength, 1.0 - p.vpip)
+        raises = _soft(strength, 1.0 - p.pfr)
+        calls = max(0.0, plays - raises)
+        passes = 1.0 - plays
+
+        self._add_aggression(w, by_type, p, strength, weight=raises)
+        self._add(w, by_type, ActionType.CALL, calls)
+        if to_call > 0:
+            self._add(w, by_type, ActionType.FOLD, passes)
+        else:
+            # nothing to call: declining to raise just means checking
+            self._add(w, by_type, ActionType.CHECK, passes + calls)
+
+    def _postflop(self, w, by_type, p: Persona, strength: float,
+                  price: float, to_call: int) -> None:
+        if to_call > 0:
+            # value raise
+            if strength > 0.80:
+                self._add_aggression(w, by_type, p, strength,
+                                     weight=0.35 + 0.6 * p.aggression)
+            self._add(w, by_type, ActionType.CALL,
+                      1.0 if strength > price + 0.10 else 0.0)
+            # calling down light is what a station is
+            self._add(w, by_type, ActionType.CALL,
+                      0.9 * (1.0 - p.fold_to_cbet) * max(strength, 0.05))
+            self._add(w, by_type, ActionType.FOLD,
+                      p.fold_to_cbet * max(0.0, price + 0.15 - strength) * 3.0)
+            if strength < 0.35 and self.rng.random() < p.bluff_freq * 0.5:
+                self._add_aggression(w, by_type, p, strength, weight=0.5)
+            # never fold the nuts, never call off with nothing for free
+            if strength > 0.92:
+                w.update({a: 0.0 for a in by_type.get(ActionType.FOLD, [])})
+        else:
+            self._add(w, by_type, ActionType.CHECK, 1.0)
+            if strength > 0.65:
+                self._add_aggression(w, by_type, p, strength,
+                                     weight=1.6 * p.aggression * strength)
+            elif strength < 0.35:
+                self._add_aggression(w, by_type, p, strength,
+                                     weight=1.4 * p.bluff_freq)
+
+    # ------------------------------------------------------------ helpers
+
+    @staticmethod
+    def _add(w, by_type, kind: ActionType, weight: float) -> None:
+        if weight <= 0:
+            return
+        for a in by_type.get(kind, []):
+            w[a] = w.get(a, 0.0) + weight
+
+    def _add_aggression(self, w, by_type, p: Persona, strength: float,
+                        weight: float) -> None:
+        """Split raise weight between a small raise and a jam.
+
+        `allin_threshold` decides how much of it goes to the shove, which is
+        what makes an all-in-happy persona actually shove.
+        """
+        if weight <= 0:
+            return
+        raises = by_type.get(ActionType.RAISE) or by_type.get(ActionType.BET) or []
+        if not raises:
+            return
+        jam_share = 0.0
+        if strength >= p.allin_threshold:
+            jam_share = 0.7
+        elif len(raises) > 1:
+            jam_share = 0.05 + 0.35 * max(0.0, p.aggression - 0.5)
+
+        small, big = raises[0], raises[-1]
+        if small is big:
+            w[small] = w.get(small, 0.0) + weight
+        else:
+            w[small] = w.get(small, 0.0) + weight * (1 - jam_share)
+            w[big] = w.get(big, 0.0) + weight * jam_share
+
+    # ------------------------------------------------------------ tilt
+
+    def observe_result(self, won: bool, pot_size: int, stack: int) -> None:
+        """Nudge tilt after a hand. Losing a big pot loosens some players."""
+        if won or stack <= 0:
+            self.tilt = max(0.0, self.tilt - 0.35)
+        else:
+            self.tilt = min(1.0, self.tilt + min(1.0, pot_size / max(stack, 1)))

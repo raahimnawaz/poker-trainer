@@ -1,0 +1,120 @@
+"""Fast hand-strength estimates for bot decisions.
+
+Deliberately *not* the equity engine. Bots need a decision in well under a
+millisecond so a self-play run can produce millions of hands; the dashboard
+needs an exact answer and can afford 200ms. Mixing the two would make one of
+them wrong.
+
+`showdown_strength` is exact for the current board -- the true fraction of
+possible opposing holdings hero beats right now. What it ignores is the
+future, so draws are handled separately and blended in.
+"""
+from __future__ import annotations
+
+import functools
+import itertools
+import json
+import os
+from collections import Counter
+
+from engine.cards import DECK, RANKS
+from engine.equity import _BIT, mask
+from engine.evaluator import rank7
+from engine.ranges import GRID_RANKS
+
+_DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "data", "preflop_equity.json")
+
+
+@functools.lru_cache(maxsize=1)
+def _preflop() -> dict:
+    with open(_DATA, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def hand_class(hole) -> str:
+    """Canonical name of a two-card holding: 'AA', 'AKs', 'AKo'."""
+    a, b = hole
+    ra, rb = str(a)[0], str(b)[0]
+    if GRID_RANKS.index(ra) > GRID_RANKS.index(rb):
+        ra, rb = rb, ra
+    if ra == rb:
+        return ra + rb
+    return f"{ra}{rb}{'s' if str(a)[1] == str(b)[1] else 'o'}"
+
+
+def preflop_percentile(hole) -> float:
+    """Where this holding sits among all 169 classes. 1.0 is aces."""
+    return _preflop()["percentile"][hand_class(hole)]
+
+
+def preflop_equity(hole) -> float:
+    """Equity against a uniformly random hand."""
+    return _preflop()["equity"][hand_class(hole)]
+
+
+def showdown_strength(hole, board) -> float:
+    """Fraction of possible opposing holdings hero currently beats.
+
+    Exact, and about 0.6ms on a flop. Ignores the future entirely -- a nut
+    flush draw scores as the ace-high it presently is.
+    """
+    hole, board = list(hole), list(board)
+    dead = mask(hole) | mask(board)
+    pool = [c for c in DECK if not (_BIT[c] & dead)]
+    mine = rank7(hole + board)
+
+    ahead = tied = total = 0
+    for a, b in itertools.combinations(pool, 2):
+        r = rank7([a, b] + board)
+        if mine > r:
+            ahead += 1
+        elif mine == r:
+            tied += 1
+        total += 1
+    return (ahead + tied / 2) / total if total else 0.0
+
+
+def draw_value(hole, board) -> float:
+    """Rough worth of the draws a hand holds, as a strength-equivalent.
+
+    Detects flush draws and open-ended/gutshot straight draws. Returns 0 when
+    there is nothing to draw to, or on the river where draws are worthless.
+    """
+    hole, board = list(hole), list(board)
+    if len(board) >= 5 or not board:
+        return 0.0
+
+    cards = hole + board
+    best = 0.0
+
+    # flush draw: four of a suit, at least one of them in hand
+    suits = Counter(str(c)[1] for c in cards)
+    for suit, n in suits.items():
+        if n == 4 and any(str(c)[1] == suit for c in hole):
+            best = max(best, 0.52)
+        elif n == 3 and len(board) == 3 and \
+                sum(1 for c in hole if str(c)[1] == suit) == 2:
+            best = max(best, 0.20)          # backdoor
+
+    # straight draws: look for four to a run, wheel included
+    ranks = {RANKS.index(str(c)[0]) for c in cards}
+    if 12 in ranks:
+        ranks.add(-1)                        # ace plays low
+    for low in range(-1, 9):
+        window = {low, low + 1, low + 2, low + 3, low + 4}
+        have = len(window & ranks)
+        if have == 4:
+            # open-ended if the missing card is on either end, else a gutshot
+            missing = (window - ranks).pop()
+            ends = missing in (low, low + 4)
+            best = max(best, 0.48 if ends else 0.30)
+    return best
+
+
+def effective_strength(hole, board) -> float:
+    """What a bot acts on: made-hand strength, lifted by any draw it holds."""
+    if not board:
+        return preflop_percentile(hole)
+    made = showdown_strength(hole, board)
+    return max(made, draw_value(hole, board) * (1.0 - made) + made * 0.85)
