@@ -121,6 +121,26 @@ class Range:
                     out[cell_label(r, c)] = total / len(combos)
         return out
 
+    def survival_grid(self, dead) -> dict[str, float]:
+        """Per cell, the fraction of its combos that survive the dead cards.
+
+        Blocking is a matter of degree, not a flag. Holding As Kd leaves three
+        of six AA combos and two of four AKs combos, so rendering either cell
+        as simply "blocked" overstates what your cards actually remove.
+        """
+        seen = {str(c) for c in dead}
+        out: dict[str, float] = {}
+        for r in range(13):
+            for c in range(13):
+                combos = [k for k in cell_combos(r, c)
+                          if self.weights.get(k, 0.0) > 0]
+                if not combos:
+                    continue
+                alive = sum(1 for k in combos
+                            if not seen & {str(x) for x in k})
+                out[cell_label(r, c)] = alive / len(combos)
+        return out
+
     @property
     def combo_count(self) -> float:
         """Weighted number of combos -- the figure the combo counter shows."""

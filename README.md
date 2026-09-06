@@ -6,7 +6,7 @@ and what the pot is offering you.
 
 ## Status
 
-**Phases 1 and 2 complete.** 60 tests passing.
+**Phases 1-3 complete.** 60 tests passing. Web dashboard running.
 
 | Module | Does |
 |---|---|
@@ -23,8 +23,27 @@ and what the pot is offering you.
 | `game/bots.py` | Persona-driven rule-based policy |
 | `game/table.py` | Session runner and tracking statistics |
 | `dashboard.py` | Terminal rendering of all four bands |
+| `api/main.py` | FastAPI: one /analyze endpoint returning every band |
+| `web/` | Vite + React dashboard, four bands and a styleguide |
 
-Not yet built: web UI, opponent modelling, CFR.
+Not yet built: quiz mode, opponent modelling, CFR.
+
+## Running it
+
+Two processes. API:
+
+```bash
+.venv/Scripts/python -m uvicorn api.main:app --port 8000 --reload
+```
+
+Dashboard, from `web/`:
+
+```bash
+npm install && npm run dev
+```
+
+Then open http://localhost:5173 . The header has a **styleguide** button that
+renders every design token on one page.
 
 Self-play, 3000 hands across six seats, ~1.5ms per hand:
 
@@ -72,8 +91,19 @@ generate the vector, it is known ground truth.
 full distribution rather than just a sampled action, so range inference can
 invert it and ask which holdings would have taken the observed action.
 
+**One request, one source of truth.** `POST /api/analyze` returns every number
+the four bands render, so they cannot disagree about equity. Card-dependent work
+is cached separately from pot sizes, so moving a bet slider costs 10ms rather
+than recomputing equity.
+
+**Chart colour was computed, not chosen.** The diverging scale is blue/red, not
+the obvious green/red: measured against this app's surface, green/red scored a
+colourblind separation of ΔE 12.0 against blue/red's 27.8. See
+`docs/design.md`.
+
 See `docs/eval7-findings.md` for measured performance and two silent
-correctness traps in eval7's convenience API that the engine works around.
+correctness traps in eval7's convenience API that the engine works around, and
+`docs/design.md` for the design system.
 
 ## Tests
 
