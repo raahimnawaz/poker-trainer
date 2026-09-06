@@ -50,7 +50,6 @@ export function Band3Decision({ data }: { data: Analysis }) {
           label="EV of calling"
           value={`${d.ev_call >= 0 ? "+" : ""}${d.ev_call.toFixed(1)}`}
           note="chips, against 0 for folding"
-          tone={d.ev_call >= 0 ? "pos" : "neg"}
         />
         <Tile
           label="MDF"
@@ -68,7 +67,6 @@ export function Band3Decision({ data }: { data: Analysis }) {
             label={`rule of ${d.shortcut.streets >= 2 ? "4" : "2"}`}
             value={pct(d.shortcut.estimate, 0)}
             note={`${d.shortcut.outs} outs — off by ${signedPct(d.shortcut.error)}`}
-            tone={Math.abs(d.shortcut.error) > 0.05 ? "warn" : undefined}
           />
         )}
       </div>
@@ -76,19 +74,16 @@ export function Band3Decision({ data }: { data: Analysis }) {
   );
 }
 
-function Tile({ label, value, note, tone }: {
+/* Tile values are ink, never a data colour. The sign in front of a number
+ * already says which way it points; colouring it as well spends the one
+ * channel this page reserves for the heat map and the equity curve. */
+function Tile({ label, value, note }: {
   label: string;
   value: string;
   note: string;
-  tone?: "pos" | "neg" | "warn";
 }) {
-  const color =
-    tone === "pos" ? "var(--pos)" :
-    tone === "neg" ? "var(--neg)" :
-    "var(--text-primary)";
   return (
-    <div style={{
-      background: "var(--bg-raised)",
+    <div className="solid glass-interactive" style={{
       border: "1px solid var(--line-subtle)",
       borderTopColor: "var(--line)",
       borderRadius: "var(--r-tile)",
@@ -96,7 +91,7 @@ function Tile({ label, value, note, tone }: {
     }}>
       <div className="band-label">{label}</div>
       <div className="tile-value" style={{
-        fontSize: "var(--t-20)", fontWeight: 600, color, lineHeight: 1.2,
+        fontSize: "var(--t-20)", fontWeight: 600, lineHeight: 1.2,
       }}>
         {value}
       </div>

@@ -44,10 +44,10 @@ export function Band2Equity({ data }: { data: Analysis }) {
 
         <div style={{ marginLeft: "auto", textAlign: "right", paddingBottom: 4 }}>
           <div className="secondary" style={{ fontSize: "var(--t-12)" }}>
-            crushing <span className="num" style={{ color: "var(--pos)" }}>{pct0(data.range.crushing)}</span> of their range
+            crushing <span className="num" style={{ color: "var(--text-primary)" }}>{pct0(data.range.crushing)}</span> of their range
           </div>
           <div className="secondary" style={{ fontSize: "var(--t-12)" }}>
-            crushed by <span className="num" style={{ color: "var(--neg)" }}>{pct0(data.range.crushed_by)}</span>
+            crushed by <span className="num" style={{ color: "var(--text-primary)" }}>{pct0(data.range.crushed_by)}</span>
           </div>
         </div>
       </div>

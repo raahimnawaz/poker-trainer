@@ -71,6 +71,7 @@ export function Band1Range({ data, onSelect }: {
                       padding: 0,
                       fontSize: 10,
                       fontWeight: w > 0 ? 600 : 400,
+                      fontFamily: "var(--mono)",
                       fontVariantNumeric: "tabular-nums",
                       borderRadius: "var(--r-cell)",
                       cursor: "pointer",

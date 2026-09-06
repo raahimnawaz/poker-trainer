@@ -90,6 +90,7 @@ export function Band4Runouts({ data }: { data: Analysis }) {
                       padding: 0,
                       fontSize: 10,
                       fontWeight: 600,
+                      fontFamily: "var(--mono)",
                       fontVariantNumeric: "tabular-nums",
                       color: Math.abs(t) > 0.55 ? "#fff" : "var(--text-secondary)",
                       background: diverging(t),
@@ -120,9 +121,7 @@ export function Band4Runouts({ data }: { data: Analysis }) {
                 </div>
                 <div className="secondary" style={{ fontSize: "var(--t-12)" }}>
                   equity becomes <span className="num">{pct(hover.equity)}</span>
-                  {" ("}<span className="num" style={{ color: diverging(hover.delta / extent) }}>
-                    {signedPct(hover.delta)}
-                  </span>{")"}
+                  {" ("}<span className="num">{signedPct(hover.delta)}</span>{")"}
                   {hover.is_out && <span style={{ color: "var(--gold-bright)" }}> · an out</span>}
                 </div>
               </>
@@ -133,15 +132,15 @@ export function Band4Runouts({ data }: { data: Analysis }) {
             )}
           </div>
 
-          <Ranked title="best cards" rows={best} extent={extent} />
-          <Ranked title="worst cards" rows={worst} extent={extent} />
+          <Ranked title="best cards" rows={best} />
+          <Ranked title="worst cards" rows={worst} />
         </div>
       </div>
     </section>
   );
 }
 
-function Ranked({ title, rows, extent }: { title: string; rows: RunoutRow[]; extent: number }) {
+function Ranked({ title, rows }: { title: string; rows: RunoutRow[] }) {
   return (
     <div style={{ marginTop: "var(--s-3)" }}>
       <div className="band-label">{title}</div>
@@ -151,9 +150,7 @@ function Ranked({ title, rows, extent }: { title: string; rows: RunoutRow[]; ext
             {r.card[0]}
             <span style={{ color: `var(--suit-${r.card[1]})` }}>{SUIT_GLYPH[r.card[1]]}</span>
           </span>
-          <span className="num" style={{ color: diverging(r.delta / extent) }}>
-            {signedPct(r.delta)}
-          </span>
+          <span className="num secondary">{signedPct(r.delta)}</span>
         </div>
       ))}
     </div>

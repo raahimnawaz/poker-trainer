@@ -1,0 +1,124 @@
+/* Liquid glass surfaces.
+ *
+ * Technique follows the open-source iOS 26 recreations -- nikdelvin/liquid-glass,
+ * archisvaze/liquid-glass, dashersw/liquid-glass-js -- which all build the same
+ * three things: a blurred saturated backdrop, a specular highlight on the
+ * light-facing edge, and an SVG displacement filter for edge refraction.
+ * Implemented directly rather than pulled in as a dependency: it is ~40 lines,
+ * and a runtime library that reaches into the DOM is not worth the risk in a
+ * dashboard whose job is to be correct.
+ *
+ * TWO ADAPTATIONS FOR THIS APP, both deliberate:
+ *
+ * 1. The glass is DARK, not light. The usual recipe floats white at ~5% alpha,
+ *    which on a near-black data UI drops text contrast to nothing. Here the
+ *    fill is the surface colour at high opacity, so it still refracts what is
+ *    behind it while text contrast is untouched.
+ *
+ * 2. Glass goes on CHROME ONLY -- panels, the header, the input bar. It never
+ *    goes behind dense data. Translucency under 10px tabular figures, heat map
+ *    cells, or the equity curve trades legibility for decoration, and this
+ *    dashboard exists to be read.
+ *
+ * Glass also needs something behind it or it is just a dark box. The ambient
+ * washes on body::before are what it refracts.
+ */
+
+.glass,
+.panel {
+  position: relative;
+  isolation: isolate;
+  background:
+    linear-gradient(
+      158deg,
+      color-mix(in srgb, var(--bg-surface) 82%, transparent),
+      color-mix(in srgb, var(--bg-base) 88%, transparent) 46%,
+      color-mix(in srgb, var(--bg-surface) 86%, transparent)
+    );
+  backdrop-filter: blur(18px) saturate(148%);
+  -webkit-backdrop-filter: blur(18px) saturate(148%);
+  border: 1px solid var(--glass-edge);
+  box-shadow:
+    /* specular highlight: the light source is above, as everywhere else */
+    inset 0 1px 0 0 var(--glass-specular),
+    inset 0 -1px 0 0 rgb(0 0 0 / 0.34),
+    0 14px 44px -16px rgb(0 0 0 / 0.8);
+}
+
+/* The sheen. A single soft diagonal, clipped to the panel, sitting under the
+ * content so it never washes out a number. */
+.glass::before,
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    158deg,
+    rgb(255 255 255 / 0.07) 0%,
+    rgb(255 255 255 / 0.015) 30%,
+    transparent 58%
+  );
+}
+
+/* Edge refraction. Displacement is applied to a thin inset ring only -- running
+ * it across the whole panel would smear the text sitting on top of it. */
+.glass::after,
+.panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  padding: 1px;
+  background: linear-gradient(
+    158deg,
+    rgb(255 255 255 / 0.16),
+    transparent 34%,
+    transparent 66%,
+    rgb(255 255 255 / 0.05)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  filter: url(#glass-refract);
+}
+
+/* A raised element inside glass -- a tile, an input -- stays opaque. Nesting
+ * blur inside blur compounds cost and muddies everything underneath. */
+.glass .solid,
+.panel .solid {
+  background: var(--bg-raised);
+  backdrop-filter: none;
+}
+
+/* Interactive glass: the highlight tracks the pointer, which is the part that
+ * makes it feel like a material rather than a texture. */
+.glass-interactive {
+  transition: box-shadow 180ms var(--ease), border-color 180ms var(--ease);
+}
+.glass-interactive:hover {
+  border-color: color-mix(in srgb, var(--gold) 32%, var(--glass-edge));
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-specular),
+    inset 0 -1px 0 0 rgb(0 0 0 / 0.34),
+    0 18px 52px -16px rgb(0 0 0 / 0.85);
+}
+
+/* backdrop-filter is the expensive part. Where it is unsupported the fill is
+ * already a near-opaque surface colour, so the layout degrades to flat panels
+ * rather than to unreadable transparency. */
+@supports not (backdrop-filter: blur(1px)) {
+  .glass,
+  .panel {
+    background: var(--bg-surface);
+  }
+}
