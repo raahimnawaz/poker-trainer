@@ -171,3 +171,73 @@ def test_quiz_mode_scores_the_action_taken():
             assert evs == sorted(evs, reverse=True), "options not ranked"
             return
     pytest.fail("no scored decision produced")
+
+
+# ------------------------------------------------ concurrency & lifetime
+
+def test_concurrent_acts_do_not_escape_as_server_errors():
+    """FastAPI runs sync endpoints in a threadpool, so two requests for one
+    table genuinely race. The guard and the mutation are not atomic, and
+    `InvalidAction` is not an HTTPException -- three of four concurrent acts
+    used to surface as 500s. A rejected action is the caller's mistake.
+    """
+    import threading
+    from api.game import TABLES
+
+    s = _new()
+    tid = s["table_id"]
+    table = TABLES[tid]
+    codes: list[int] = []
+    lock = threading.Lock()
+
+    def hammer():
+        legal = table.hand.legal_actions(table.hand.players[0])
+        if not legal:
+            return
+        r = client.post("/api/game/act",
+                        json={"table_id": tid, "type": legal[0].type.value,
+                              "amount": legal[0].amount})
+        with lock:
+            codes.append(r.status_code)
+
+    threads = [threading.Thread(target=hammer) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert codes, "no requests completed"
+    assert all(c in (200, 400) for c in codes), f"got {codes}"
+    assert 500 not in codes
+
+    # And the table must still be internally consistent. Once a hand is over
+    # the pot has already been awarded back into the stacks, so adding it
+    # would double-count.
+    hand = table.hand
+    total = sum(p.stack for p in hand.players)
+    if not hand.finished:
+        total += hand.pot
+    assert total == 2 * table.starting_stack, (
+        f"chips leaked under concurrency: {total}")
+
+
+def test_tables_are_evicted_once_over_the_cap():
+    """Sessions are in memory and nothing ever ends them, so without a cap the
+    process grows for the life of the server."""
+    from api.game import MAX_TABLES, TABLES
+
+    for _ in range(MAX_TABLES + 20):
+        _new()
+    assert len(TABLES) <= MAX_TABLES, f"{len(TABLES)} tables retained"
+
+
+def test_the_most_recently_used_table_survives_eviction():
+    from api.game import MAX_TABLES, TABLES
+
+    keep = _new()["table_id"]
+    for i in range(MAX_TABLES + 10):
+        _new()
+        if i % 3 == 0:
+            # touching it must keep it alive
+            client.get(f"/api/game/state?table_id={keep}")
+    assert keep in TABLES, "an actively used table was evicted"

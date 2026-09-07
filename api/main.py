@@ -199,3 +199,15 @@ def analyze(req: AnalyzeRequest) -> dict:
 def grid() -> dict:
     """The 13x13 cell labels, so the UI does not reimplement the convention."""
     return {"cells": [[cell_label(r, c) for c in range(13)] for r in range(13)]}
+
+
+# ------------------------------------------------------------ the UI
+
+# Serve the built frontend from this process so `python run.py` is one command
+# on one port. Mounted last so every /api route is matched first, and only when
+# a build exists -- in dev the UI is served by Vite on its own port instead.
+_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "web", "dist")
+if os.path.isdir(_DIST):
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="ui")

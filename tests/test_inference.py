@@ -221,3 +221,39 @@ def test_inferred_range_is_usable_by_the_engine():
         assert 0.0 <= bd.aggregate.equity <= 1.0
         return
     pytest.fail("no deal reached a flop with villain action")
+
+
+# ------------------------------------------- confidence, degenerate cases
+
+def test_an_empty_posterior_reports_no_confidence_not_total_confidence():
+    """The bug this guards is the worst kind: loudest when it knows least.
+
+    `len(vals) <= 1` used to return 1.0, conflating "one holding left, we know
+    exactly what they have" with "nothing left, we know nothing". The UI renders
+    the latter as "a strong read, 100%" beside an empty grid.
+    """
+    tr = RangeTracker.uniform(dead=cards("As Kd"))
+    for k in tr.weights:
+        tr.weights[k] = 0.0
+    assert tr.confidence == 0.0
+    assert len(tr.to_range()) == 0
+
+    assert RangeTracker(weights={}).confidence == 0.0
+
+
+def test_a_single_surviving_combo_is_genuine_certainty():
+    tr = RangeTracker.uniform(dead=cards("As Kd"))
+    keep = next(iter(tr.weights))
+    tr.weights = {keep: 1.0}
+    assert tr.confidence == 1.0
+
+
+def test_confidence_rises_as_the_range_narrows():
+    """Sanity on the middle of the scale, not just the two endpoints."""
+    tr = RangeTracker.uniform(dead=cards("As Kd"))
+    wide = tr.confidence
+    keys = list(tr.weights)
+    tr.weights = {k: 1.0 for k in keys[:40]}
+    narrow = tr.confidence
+    tr.weights = {k: 1.0 for k in keys[:4]}
+    assert wide < narrow < tr.confidence < 1.0

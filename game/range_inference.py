@@ -53,6 +53,11 @@ class RangeTracker:
     information: list[float] = field(default_factory=list)
     #: The actions themselves, parallel to `information`.
     action_log: list[Action] = field(default_factory=list)
+    #: Combos consistent with the *public* cards -- the denominator confidence
+    #: is measured against. Updated when board cards remove holdings, never by
+    #: an action, so confidence reflects what was learned from play rather than
+    #: from cards everyone can see.
+    possible: int = 0
 
     @classmethod
     def uniform(cls, dead=()) -> "RangeTracker":
@@ -62,7 +67,7 @@ class RangeTracker:
             for a, b in itertools.combinations(DECK, 2)
             if not ((_BIT[a] | _BIT[b]) & dead_mask)
         }
-        return cls(w)
+        return cls(w, possible=len(w))
 
     # ------------------------------------------------------------ update
 
@@ -119,6 +124,7 @@ class RangeTracker:
         for combo in [c for c in self.weights
                       if (_BIT[c[0]] | _BIT[c[1]]) & m]:
             del self.weights[combo]
+        self.possible = len(self.weights)
         self._renormalise()
 
     def _renormalise(self) -> None:
@@ -145,19 +151,38 @@ class RangeTracker:
 
     @property
     def confidence(self) -> float:
-        """How far the posterior has moved from knowing nothing, in [0, 1].
+        """How much the actions have narrowed the range, in [0, 1].
 
-        One minus normalised entropy. Zero means every holding is still equally
-        likely; approaching one means the range has collapsed onto a few combos.
-        Reported so the UI can say "probably this, 12 hands in" rather than
-        asserting a read it has not earned.
+        One minus the posterior's entropy over the entropy of knowing nothing,
+        where "knowing nothing" is a flat distribution across every holding the
+        public cards still allow. Reported so the UI can say "probably this,
+        twelve hands in" rather than asserting a read it has not earned.
+
+        The denominator is the *prior*, not the number of survivors, and that
+        distinction is the whole metric. Normalising by the survivors measures
+        only how peaked the posterior is among them, which made this a step
+        function: a flat range over 1225 combos and a flat range over four both
+        scored 0%, and only a single surviving combo scored anything at all.
+        Four equally-likely holdings is very nearly knowing their hand, and now
+        reads as 81%.
         """
         vals = [w for w in self.weights.values() if w > 0]
-        if len(vals) <= 1:
+        if not vals:
+            # Nothing survives. That is the absence of information, not
+            # certainty, and the two were conflated here: `len(vals) <= 1`
+            # returned 1.0 for an empty posterior as well as a collapsed one,
+            # so a tracker that knew nothing rendered as "a strong read, 100%"
+            # beside an empty grid -- the loudest possible lie, told exactly
+            # when the model had least to say.
+            return 0.0
+
+        prior = max(self.possible, len(vals))
+        if prior <= 1:
             return 1.0
+
         total = sum(vals)
         h = -sum((w / total) * math.log(w / total) for w in vals)
-        return max(0.0, 1.0 - h / math.log(len(vals)))
+        return max(0.0, min(1.0, 1.0 - h / math.log(prior)))
 
     @property
     def most_telling(self) -> int:

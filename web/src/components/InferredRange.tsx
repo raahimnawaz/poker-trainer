@@ -154,15 +154,17 @@ export function InferredRange({ analysis }: { analysis: GameAnalysis }) {
 
 /** A read from two checks has not earned the same standing as one from three barrels. */
 function Confidence({ value }: { value: number }) {
-  const words = value < 0.05 ? "barely a read"
-    : value < 0.15 ? "a rough read"
-    : value < 0.35 ? "a real read" : "a strong read";
+  // Thresholds match the metric's actual scale: it is normalised against the
+  // prior, so narrowing 1225 combos to ~100 is already 35%, and to four is 81%.
+  const words = value < 0.10 ? "barely a read"
+    : value < 0.30 ? "a rough read"
+    : value < 0.55 ? "a real read" : "a strong read";
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--s-2)", marginLeft: "auto" }}>
       <span className="muted" style={{ fontSize: "var(--t-11)" }}>{words}</span>
       <span style={{ width: 60, height: 5, background: "var(--bg-base)", borderRadius: 3 }}>
         <span style={{
-          display: "block", width: `${Math.min(100, value * 300)}%`, height: "100%",
+          display: "block", width: `${Math.min(100, value * 100)}%`, height: "100%",
           background: "var(--gold)", borderRadius: 3,
         }} />
       </span>

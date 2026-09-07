@@ -12,6 +12,8 @@ exportable on its own.
 from __future__ import annotations
 
 import random
+import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -25,11 +27,17 @@ from game.bots import RuleBot
 from game.decisions import DecisionLog, score
 from game.personas import ARCHETYPES, Persona
 from game.range_inference import RangeTracker
-from game.state import Action, ActionType, Hand, Player, Street
+from game.state import (Action, ActionType, Hand, InvalidAction,
+                        Player, Street)
 
 router = APIRouter(prefix="/api/game", tags=["game"])
 
 HERO = 0
+
+#: Sessions are in memory and nothing ever ends them, so without a cap the
+#: process grows for the life of the server. Each table holds a ~1300-entry
+#: posterior plus a full decision log.
+MAX_TABLES = 64
 
 
 @dataclass
@@ -52,6 +60,16 @@ class Table:
     events: list[str] = field(default_factory=list)
     last_score: dict | None = None
     revealed: dict[str, list[str]] = field(default_factory=dict)
+    touched: float = field(default_factory=time.monotonic)
+    #: FastAPI runs sync endpoints in a threadpool, so two requests for the
+    #: same table genuinely run at once. Every mutation below is a
+    #: read-modify-write on shared state, and `score` and `RangeTracker.observe`
+    #: additionally mutate `hand.current_bet` and `player.hole` in place and
+    #: restore them in a finally -- an interleaved reader lands mid-mutation.
+    #: Without this, four concurrent acts produced one success and three
+    #: InvalidAction escapes surfacing as 500s.
+    lock: threading.RLock = field(default_factory=threading.RLock,
+                                  repr=False, compare=False)
 
     # ------------------------------------------------------------ hands
 
@@ -274,7 +292,15 @@ def _table(table_id: str) -> Table:
     t = TABLES.get(table_id)
     if t is None:
         raise HTTPException(404, "unknown table; start a new one")
+    t.touched = time.monotonic()
     return t
+
+
+def _evict() -> None:
+    """Drop the least recently touched tables once over the cap."""
+    while len(TABLES) > MAX_TABLES:
+        oldest = min(TABLES.values(), key=lambda t: t.touched)
+        TABLES.pop(oldest.id, None)
 
 
 @router.post("/new")
@@ -299,13 +325,17 @@ def new_table(req: NewTable) -> dict:
               starting_stack=req.starting_stack, small_blind=req.small_blind,
               big_blind=req.big_blind, rng=rng, quiz=req.quiz)
     TABLES[t.id] = t
-    t.deal()
-    return t.snapshot()
+    _evict()
+    with t.lock:
+        t.deal()
+        return t.snapshot()
 
 
 @router.get("/state")
 def state(table_id: str) -> dict:
-    return _table(table_id).snapshot()
+    t = _table(table_id)
+    with t.lock:
+        return t.snapshot()
 
 
 @router.post("/act")
@@ -315,22 +345,34 @@ def act(req: ActRequest) -> dict:
         kind = ActionType(req.type)
     except ValueError:
         raise HTTPException(400, f"unknown action type {req.type!r}") from None
-    t.hero_acts(Action(kind, req.amount))
-    return t.snapshot()
+    with t.lock:
+        try:
+            t.hero_acts(Action(kind, req.amount))
+        except InvalidAction as exc:
+            # A rejected action is the caller's mistake, not a server fault.
+            # These used to escape the handler as 500s when two requests raced.
+            raise HTTPException(400, str(exc)) from exc
+        return t.snapshot()
 
 
 @router.post("/next")
 def next_hand(table_id: str) -> dict:
     t = _table(table_id)
-    if t.hand and not t.hand.finished:
-        raise HTTPException(400, "finish the current hand first")
-    t.deal()
-    return t.snapshot()
+    with t.lock:
+        if t.hand and not t.hand.finished:
+            raise HTTPException(400, "finish the current hand first")
+        t.deal()
+        return t.snapshot()
 
 
 @router.get("/log")
 def log(table_id: str) -> dict:
     t = _table(table_id)
+    with t.lock:
+        return _log_payload(t)
+
+
+def _log_payload(t: Table) -> dict:
     return {
         "decisions": [r.as_dict() for r in t.log.records],
         "chips_lost": round(t.log.total_lost, 2),

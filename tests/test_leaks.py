@@ -94,7 +94,8 @@ def _report(**kw) -> LeakReport:
     base = dict(rows_train=100, rows_test=40, zero_share=0.7,
                 baseline_mae=1.0, model_mae=0.9,
                 baseline_costly_mae=5.0, model_costly_mae=4.0,
-                baseline_spearman=0.1, model_spearman=0.3, importances=[])
+                baseline_spearman=0.1, model_spearman=0.3, importances=[],
+                costly_rows=12)
     base.update(kw)
     return LeakReport(**base)
 
@@ -139,3 +140,43 @@ def test_subsample_preserves_weights_and_never_grows_a_range():
     assert all(w == 1.0 for w in small.weights.values())
     # asking for more than exists returns the range untouched
     assert subsample(small, 500, random.Random(0)) is small
+
+
+# ------------------------------------------------- loading robustness
+
+def test_to_matrix_names_the_offending_row_for_a_ragged_vector():
+    """A bare KeyError says nothing about which dataset is broken or why."""
+    good = _rec(1, 3.0, 1.0)
+    bad = _rec(2, 3.0, 1.0)
+    del bad.features["equity"]
+    with pytest.raises(ValueError) as e:
+        to_matrix([good, bad])
+    msg = str(e.value)
+    assert "equity" in msg and "hand 2" in msg
+
+
+def test_load_tolerates_extra_fields_but_not_missing_ones(tmp_path):
+    """The dataset file carries provenance beside the record fields, and gains
+    fields over time; DecisionRecord(**row) broke on the first one added."""
+    import json as _json
+    from ml.leaks import load
+    row = _rec(1, 3.0, 1.0).as_dict()
+
+    ok = tmp_path / "ok.json"
+    ok.write_text(_json.dumps({"records": [{**row, "future_field": 7}]}))
+    assert len(load(str(ok))) == 1
+
+    bad = tmp_path / "bad.json"
+    row.pop("ev_gap")
+    bad.write_text(_json.dumps({"records": [row]}))
+    with pytest.raises(ValueError, match="ev_gap"):
+        load(str(bad))
+
+
+def test_no_costly_rows_is_no_evidence_not_a_loss():
+    """"The model lost" and "there was nothing to measure" are different
+    findings and used to render identically."""
+    r = _report(costly_rows=0, baseline_costly_mae=0.0, model_costly_mae=0.0)
+    assert not r.beats_baseline
+    assert "nothing to judge" in r.verdict
+    assert "does NOT beat" not in r.summary()

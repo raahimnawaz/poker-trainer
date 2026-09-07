@@ -116,6 +116,19 @@ def to_matrix(records: list[DecisionRecord]) -> tuple[list[list[float]], list[fl
     if not records:
         return [], [], []
     names = sorted(records[0].features)
-    X = [[r.features[n] for n in names] for r in records]
+    expected = set(names)
+
+    X = []
+    for i, r in enumerate(records):
+        if set(r.features) != expected:
+            missing = sorted(expected - set(r.features))
+            extra = sorted(set(r.features) - expected)
+            raise ValueError(
+                f"decision {i} (hand {r.hand_id}) has a different feature "
+                f"vector to the first row: missing {missing}, extra {extra}. "
+                f"A ragged matrix means the dataset was built by more than one "
+                f"version of features_of; regenerate it rather than dropping "
+                f"columns, which would silently change what the model sees.")
+        X.append([r.features[n] for n in names])
     y = [r.ev_gap for r in records]
     return X, y, names

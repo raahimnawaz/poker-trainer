@@ -30,10 +30,25 @@ from game.decisions import DecisionRecord
 
 # ------------------------------------------------------------ loading
 
+#: Fields DecisionRecord actually takes. The dataset file carries provenance
+#: alongside them, and gains fields over time; a bare DecisionRecord(**row)
+#: breaks on the first one added, which is a poor way to treat a file this
+#: project writes itself.
+_FIELDS = set(DecisionRecord.__dataclass_fields__)
+
+
 def load(path: str) -> list[DecisionRecord]:
     with open(path, encoding="utf-8") as fh:
         blob = json.load(fh)
-    return [DecisionRecord(**r) for r in blob["records"]]
+    rows = blob.get("records", [])
+    out = []
+    for i, row in enumerate(rows):
+        missing = _FIELDS - set(row)
+        if missing:
+            raise ValueError(f"record {i} is missing {sorted(missing)}")
+        out.append(DecisionRecord(**{k: v for k, v in row.items()
+                                     if k in _FIELDS}))
+    return out
 
 
 def split_by_hand(records: list[DecisionRecord], test_fraction: float = 0.25,
@@ -129,6 +144,10 @@ class LeakReport:
     model_spearman: float
     importances: list[tuple[str, float]]
 
+    #: How many held-out rows actually cost chips. With none, there is nothing
+    #: to judge the model on and the verdict is "no evidence", not "it lost".
+    costly_rows: int = 0
+
     @property
     def beats_baseline(self) -> bool:
         """Both the error on costly spots and the ranking must improve.
@@ -137,8 +156,21 @@ class LeakReport:
         model can win it by predicting nearly zero everywhere while being
         useless at the only rows a player cares about.
         """
+        if not self.costly_rows:
+            return False
         return (self.model_costly_mae < self.baseline_costly_mae
                 and self.model_spearman > self.baseline_spearman)
+
+    @property
+    def verdict(self) -> str:
+        if not self.costly_rows:
+            return ("No held-out decision cost anything, so there is nothing "
+                    "to judge the model on. This is not evidence either way -- "
+                    "collect more hands.")
+        if self.beats_baseline:
+            return "The model beats the group-by on both counts."
+        return ("The model does NOT beat the group-by. Use the group-by; a "
+                "model that cannot beat a mean is complexity with no payoff.")
 
     def summary(self) -> str:
         lines = [
@@ -154,12 +186,7 @@ class LeakReport:
             f"{self.model_spearman:>12.3f}",
             "",
         ]
-        if self.beats_baseline:
-            lines.append("The model beats the group-by on both counts.")
-        else:
-            lines.append("The model does NOT beat the group-by. Use the "
-                         "group-by; a model that cannot beat a mean is "
-                         "complexity with no payoff.")
+        lines.append(self.verdict)
         lines += ["", "what drives predicted loss:"]
         for name, imp in self.importances[:8]:
             bar = "#" * int(imp * 60)
@@ -206,6 +233,7 @@ def fit_and_evaluate(records: list[DecisionRecord], seed: int = 0,
         zero_share=sum(1 for v in yte if v <= 1e-9) / len(yte),
         baseline_mae=_mae(yte, base_pred),
         model_mae=_mae(yte, pred),
+        costly_rows=len(costly),
         baseline_costly_mae=_mae(sub(yte), sub(base_pred)) if costly else 0.0,
         model_costly_mae=_mae(sub(yte), sub(pred)) if costly else 0.0,
         baseline_spearman=_spearman(yte, base_pred),

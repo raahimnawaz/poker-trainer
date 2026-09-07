@@ -6,7 +6,7 @@ and what the pot is offering you.
 
 ## Status
 
-**Phases 1-4 complete.** 96 tests passing. Playable table with a live dashboard.
+**Phases 1-5 complete.** 117 tests passing. Playable table, live dashboard, leak detector.
 
 | Module | Does |
 |---|---|
@@ -28,6 +28,8 @@ and what the pot is offering you.
 | `game/decisions.py` | EV of every option, plus the decision log |
 | `api/game.py` | Playable table endpoints |
 | `web/` | Vite + React: play mode, analyse mode, styleguide |
+| `ml/leaks.py` | Leak detector, held to a group-by baseline |
+| `run.py` | One command to run all of it |
 
 Not yet built: the learned opponent model, the leak detector, CFR.
 
@@ -46,41 +48,29 @@ range that *continues*, which is what a raise actually has to beat.
 
 ## Running it
 
-Two processes. API:
+```bash
+python run.py
+```
+
+That is the whole thing: it installs UI dependencies on first run, builds the
+frontend if it is stale, serves everything from one process on
+http://localhost:8000 and opens a browser. `--dev` runs Vite alongside for hot
+reload while changing the UI; `--no-open` skips the browser.
+
+Tests:
 
 ```bash
-.venv/Scripts/python -m uvicorn api.main:app --port 8000 --reload
+.venv/Scripts/python -m pytest -q
 ```
 
-Dashboard, from `web/`:
+Optional, for the leak detector (~25 min of self-play, then a report):
 
 ```bash
-npm install && npm run dev
+python scripts/build_dataset.py 2000 data/decisions.json station
 ```
-
-Then open http://localhost:5173 . The header has a **styleguide** button that
-renders every design token on one page.
-
-Self-play, 3000 hands across six seats, ~1.5ms per hand:
-
-```
-seat  persona      VPIP  entry  (cfg)    PFR  (cfg)    AF   bb/100
-P0    nit          16%    17%    16%     6%     6%  0.64    172.0
-P1    tag          21%    22%    23%    18%    22%  0.75    202.2
-P2    lag          38%    40%    37%    24%    28%  1.19    233.4
-P3    station      43%    45%    43%     9%     7%  0.52   -335.6
-P4    maniac       65%    69%    67%    34%    40%  1.24   -351.2
-```
-
-Measured behaviour tracks the configured parameters, which is what makes these
-personas usable as ground truth for opponent modelling later. The bb/100
-figures are large because these bots are highly exploitable against each
-other; they are not a realistic win rate.
-
-## Try it
 
 ```bash
-.venv/Scripts/python dashboard.py "As Kd" "Qh 7s 2c" --range "22+,ATs+,AQo+" --pot 150 --call 50
+python scripts/leak_report.py
 ```
 
 ## Design notes
