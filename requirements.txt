@@ -1,5 +1,11 @@
 eval7==0.1.11
 fastapi>=0.115
 uvicorn[standard]>=0.30
+
+# phase 5: the leak detector
+scikit-learn>=1.5
+numpy>=2.0
+
+# tests
 pytest>=8.0
 httpx2
