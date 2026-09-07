@@ -61,6 +61,21 @@ class Range:
     weights: dict[Combo, float] = field(default_factory=dict)
     label: str = ""
 
+    def __post_init__(self) -> None:
+        """Normalise every key to canonical order.
+
+        Combos are looked up by tuple identity all over this module, so a Range
+        built with (2c, Ah) and one built with (Ah, 2c) would silently disagree.
+        Range inference produced its keys in deck order and this class expects
+        rank order, which made `to_grid` miss almost every cell -- a 642-combo
+        range lit six of 169 squares. Normalising on construction removes the
+        whole class of bug rather than fixing the one caller.
+        """
+        fixed = {}
+        for combo, w in self.weights.items():
+            fixed[_ordered(*combo)] = w
+        self.weights = fixed
+
     # -- construction ----------------------------------------------------
 
     @classmethod

@@ -179,6 +179,14 @@ class RuleBot:
             return
         raises = by_type.get(ActionType.RAISE) or by_type.get(ActionType.BET) or []
         if not raises:
+            # Nothing to raise to -- hero is already all-in, or this player is.
+            # A hand that wanted to raise still wants to continue, so the weight
+            # goes to calling rather than being dropped. Dropping it silently
+            # folded exactly the strongest hands: facing a shove, a premium's
+            # weight is nearly all raise weight, so it vanished and the bot
+            # folded aces 100% of the time to any all-in.
+            self._add(w, by_type, ActionType.CALL, weight)
+            self._add(w, by_type, ActionType.CHECK, weight)
             return
         jam_share = 0.0
         if strength >= p.allin_threshold:

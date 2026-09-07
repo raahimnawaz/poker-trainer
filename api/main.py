@@ -26,7 +26,9 @@ from engine.analysis import blocker_report, breakdown, runout_map  # noqa: E402
 from engine.cards import cards                                # noqa: E402
 from engine.ranges import Range, cell_label                   # noqa: E402
 
-app = FastAPI(title="Poker Trainer", version="0.3.0")
+from .game import router as game_router                       # noqa: E402
+
+app = FastAPI(title="Poker Trainer", version="0.4.0")
 
 # The dev frontend runs on a different port; production serves both from here.
 app.add_middleware(
@@ -112,6 +114,9 @@ def _analyze(hero_s: str, board_s: str, range_s: str, want_runouts: bool):
 
 
 # ------------------------------------------------------------ routes
+
+app.include_router(game_router)
+
 
 @app.get("/api/health")
 def health() -> dict:

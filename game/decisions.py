@@ -306,9 +306,22 @@ class DecisionLog:
         for r in self.records:
             if key in r.features:
                 v = r.features[key]
-                label = f"{v:.0f}" if not buckets else \
-                    f"{int(v * buckets) / buckets:.2f}"
+                label = _LABELS.get(key, {}).get(v)
+                if label is None:
+                    label = (f"{v:.0f}" if not buckets
+                             else f"{int(v * buckets) / buckets:.2f}")
             else:
                 label = str(getattr(r, key, "?"))
             out[label] = out.get(label, 0.0) + r.ev_gap
         return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+#: Readable names for features whose numeric values are codes, not quantities.
+#: Without these a leak report reads "5: 167.6", which is the Street enum's
+#: value rather than anything a player recognises.
+_LABELS: dict[str, dict[float, str]] = {
+    "street": {s.value: s.name.lower() for s in Street},
+    "in_position": {0.0: "out of position", 1.0: "in position"},
+    "facing_bet": {0.0: "no bet to call", 1.0: "facing a bet"},
+    "board_paired": {0.0: "unpaired board", 1.0: "paired board"},
+}

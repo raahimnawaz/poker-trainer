@@ -1,0 +1,341 @@
+"""Playable table endpoints.
+
+The point of routing the game through the same analysis the dashboard uses is
+that band 1 stops being something you fill in by hand. Villain's range comes
+from `RangeTracker`, which inverts the bot's own policy, so the grid narrows as
+they act and you can watch a read form rather than assert one.
+
+Sessions live in memory. This is a local trainer, not a service; persistence
+would be the wrong complexity to carry right now, and the decision log is
+exportable on its own.
+"""
+from __future__ import annotations
+
+import random
+import uuid
+from dataclasses import dataclass, field
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from engine.analysis import breakdown
+from engine.ranges import Range
+from game import personas as personas_mod
+from game.bots import RuleBot
+from game.decisions import DecisionLog, score
+from game.personas import ARCHETYPES, Persona
+from game.range_inference import RangeTracker
+from game.state import Action, ActionType, Hand, Player, Street
+
+router = APIRouter(prefix="/api/game", tags=["game"])
+
+HERO = 0
+
+
+@dataclass
+class Table:
+    """One seat at one table, plus everything learned so far."""
+
+    id: str
+    bots: list[RuleBot]
+    names: list[str]
+    starting_stack: int
+    small_blind: int
+    big_blind: int
+    rng: random.Random
+    quiz: bool = False
+    hand: Hand | None = None
+    hand_id: int = 0
+    button: int = 0
+    trackers: dict[int, RangeTracker] = field(default_factory=dict)
+    log: DecisionLog = field(default_factory=DecisionLog)
+    events: list[str] = field(default_factory=list)
+    last_score: dict | None = None
+    revealed: dict[str, list[str]] = field(default_factory=dict)
+
+    # ------------------------------------------------------------ hands
+
+    def deal(self) -> None:
+        players = [Player(n, self.starting_stack) for n in self.names]
+        self.hand = Hand(players, button=self.button,
+                         small_blind=self.small_blind,
+                         big_blind=self.big_blind, rng=self.rng)
+        self.hand_id += 1
+        self.button = (self.button + 1) % len(self.names)
+        self.events = []
+        self.revealed = {}
+        self.last_score = None
+        # one tracker per opponent, blind to hero's cards
+        self.trackers = {
+            seat: RangeTracker.uniform(dead=players[HERO].hole)
+            for seat in range(len(self.names)) if seat != HERO
+        }
+        self.run_bots()
+
+    def run_bots(self) -> None:
+        """Let every bot act until it is hero's turn or the hand is over."""
+        h = self.hand
+        guard = 0
+        while h and not h.finished and h.to_act != HERO:
+            seat = h.to_act
+            action = self.bots[seat].act(h, h.players[seat])
+            if seat in self.trackers:
+                self.trackers[seat].observe(h, seat, action, self.bots[seat])
+            self.events.append(f"{h.street.name.lower()}: "
+                               f"{h.players[seat].name} {action}")
+            h.act(action)
+            for t in self.trackers.values():
+                if h.board:
+                    t.remove(h.board)
+            guard += 1
+            if guard > 200:
+                raise RuntimeError("bots failed to yield the action")
+        if h and h.finished:
+            self._settle()
+
+    def _settle(self) -> None:
+        h = self.hand
+        if len(h.in_hand) > 1:
+            self.revealed = {p.name: [str(c) for c in p.hole] for p in h.in_hand}
+        for i, p in enumerate(h.players):
+            delta = p.stack - self.starting_stack
+            self.bots[i].observe_result(delta > 0, h.pot, self.starting_stack)
+
+    # ------------------------------------------------------------ acting
+
+    def hero_acts(self, action: Action) -> None:
+        h = self.hand
+        if not h or h.finished:
+            raise HTTPException(400, "no hand in progress")
+        if h.to_act != HERO:
+            raise HTTPException(400, "it is not your turn")
+        legal = h.legal_actions(h.players[HERO])
+        if action not in legal:
+            raise HTTPException(400, f"illegal action; legal: "
+                                     f"{[str(a) for a in legal]}")
+
+        # Score before the state moves on. Only quiz mode pays for the villain
+        # policy sweep, which is the expensive half.
+        villain = next(iter(self.trackers), None)
+        if villain is not None:
+            rng = self.trackers[villain].to_range()
+            sc = score(h, HERO, rng,
+                       villain_seat=villain if self.quiz else None,
+                       villain_bot=self.bots[villain] if self.quiz else None,
+                       chosen=action)
+            self.log.add(self.hand_id, h, HERO, sc,
+                         self.trackers[villain].confidence)
+            self.last_score = {
+                "chosen": sc.chosen,
+                "best": sc.best.action,
+                "ev_gap": round(sc.ev_gap, 2),
+                "verdict": sc.verdict,
+                "equity": sc.equity,
+                "options": [
+                    {"action": o.action, "ev": round(o.ev, 2),
+                     "fold_equity": o.fold_equity,
+                     "equity_when_called": o.equity_when_called}
+                    for o in sorted(sc.options, key=lambda o: -o.ev)
+                ],
+            }
+
+        self.events.append(f"{h.street.name.lower()}: you {action}")
+        h.act(action)
+        for t in self.trackers.values():
+            if h.board:
+                t.remove(h.board)
+        self.run_bots()
+
+    # ------------------------------------------------------------ readout
+
+    def villain_range(self) -> tuple[Range, float, int]:
+        seat = next(iter(self.trackers), None)
+        if seat is None:
+            return Range.full(), 0.0, 0
+        t = self.trackers[seat]
+        return t.to_range(), t.confidence, t.observations
+
+    def analysis(self) -> dict | None:
+        """The four bands, computed against the *inferred* range.
+
+        This is what makes the grid something you watch rather than something
+        you fill in: it is villain's own policy, inverted. Only computed on
+        hero's turn with a board out, which is the only moment it is read and
+        keeps the cost off every bot action.
+        """
+        h = self.hand
+        if h is None or h.finished or h.to_act != HERO or not h.board:
+            return None
+        rng, confidence, seen = self.villain_range()
+        if not len(rng):
+            return None
+
+        hero = h.players[HERO]
+        bd = breakdown(hero.hole, rng, h.board)
+        # No blocker panel here, deliberately. The tracker's prior already
+        # excludes hero's cards, so their blocking effect is baked into the
+        # posterior; reporting it again would double-count it. Blockers stay
+        # meaningful on /api/analyze, where the user supplies a range that does
+        # not know hero's cards.
+        return {
+            "equity": {
+                "value": bd.aggregate.equity,
+                "method": bd.aggregate.method,
+                "ci": bd.aggregate.ci,
+                "trials": bd.aggregate.trials,
+            },
+            "categories": bd.category_counts(),
+            "crushing": bd.crushing(),
+            "crushed_by": bd.crushed_by(),
+            "grid": rng.to_grid(),
+            "survival": rng.survival_grid(hero.hole + h.board),
+            "combos_after": float(len(rng)),
+            "distribution": [
+                {"combo": c.label, "equity": c.equity, "weight": c.weight,
+                 "villain_hand": c.villain_hand}
+                for c in bd.sorted_curve
+            ],
+            "confidence": confidence,
+            "observations": seen,
+        }
+
+    def snapshot(self) -> dict:
+        h = self.hand
+        if h is None:
+            raise HTTPException(400, "no hand dealt yet")
+        hero = h.players[HERO]
+        rng, confidence, seen = self.villain_range()
+        return {
+            "table_id": self.id,
+            "hand_id": self.hand_id,
+            "quiz": self.quiz,
+            "street": h.street.name,
+            "finished": h.finished,
+            "your_turn": (not h.finished) and h.to_act == HERO,
+            "hero": [str(c) for c in hero.hole],
+            "board": [str(c) for c in h.board],
+            "pot": h.pot,
+            "to_call": max(0, h.current_bet - hero.committed),
+            "seats": [
+                {
+                    "name": p.name,
+                    "stack": p.stack,
+                    "committed": p.committed,
+                    "folded": p.folded,
+                    "all_in": p.all_in,
+                    "is_hero": i == HERO,
+                    "persona": self.bots[i].persona.name if i != HERO else None,
+                    "to_act": (not h.finished) and h.to_act == i,
+                }
+                for i, p in enumerate(h.players)
+            ],
+            "legal": [
+                {"type": a.type.value, "amount": a.amount, "label": str(a)}
+                for a in (h.legal_actions(hero) if not h.finished
+                          and h.to_act == HERO else [])
+            ],
+            "events": self.events[-12:],
+            "revealed": self.revealed,
+            "range": {
+                "text": f"inferred from {seen} action(s)",
+                "confidence": confidence,
+                "observations": seen,
+                "combos": len(rng),
+            },
+            "analysis": self.analysis(),
+            "last_score": self.last_score,
+            "session": {
+                "decisions": len(self.log.records),
+                "chips_lost": round(self.log.total_lost, 1),
+                "verdicts": self.log.by_verdict(),
+            },
+        }
+
+
+TABLES: dict[str, Table] = {}
+
+
+class NewTable(BaseModel):
+    opponents: list[str] = Field(default_factory=lambda: ["tag", "station"])
+    starting_stack: int = 200
+    small_blind: int = 1
+    big_blind: int = 2
+    quiz: bool = False
+    seed: int | None = None
+
+
+class ActRequest(BaseModel):
+    table_id: str
+    type: str
+    amount: int = 0
+
+
+def _table(table_id: str) -> Table:
+    t = TABLES.get(table_id)
+    if t is None:
+        raise HTTPException(404, "unknown table; start a new one")
+    return t
+
+
+@router.post("/new")
+def new_table(req: NewTable) -> dict:
+    unknown = [o for o in req.opponents if o not in ARCHETYPES]
+    if unknown:
+        raise HTTPException(400, f"unknown persona(s): {unknown}")
+    if not 1 <= len(req.opponents) <= 5:
+        raise HTTPException(400, "between one and five opponents")
+
+    rng = random.Random(req.seed)
+    # Hero's seat carries a placeholder bot so indices line up; it never acts.
+    bots = [RuleBot(ARCHETYPES["tag"], random.Random(rng.randrange(1 << 30)))]
+    names = ["you"]
+    for i, kind in enumerate(req.opponents):
+        # sampled per game, so no two sessions face the same maniac
+        bots.append(RuleBot(personas_mod.sample(rng, kind),
+                            random.Random(rng.randrange(1 << 30))))
+        names.append(f"{kind}-{i + 1}")
+
+    t = Table(id=uuid.uuid4().hex[:12], bots=bots, names=names,
+              starting_stack=req.starting_stack, small_blind=req.small_blind,
+              big_blind=req.big_blind, rng=rng, quiz=req.quiz)
+    TABLES[t.id] = t
+    t.deal()
+    return t.snapshot()
+
+
+@router.get("/state")
+def state(table_id: str) -> dict:
+    return _table(table_id).snapshot()
+
+
+@router.post("/act")
+def act(req: ActRequest) -> dict:
+    t = _table(req.table_id)
+    try:
+        kind = ActionType(req.type)
+    except ValueError:
+        raise HTTPException(400, f"unknown action type {req.type!r}") from None
+    t.hero_acts(Action(kind, req.amount))
+    return t.snapshot()
+
+
+@router.post("/next")
+def next_hand(table_id: str) -> dict:
+    t = _table(table_id)
+    if t.hand and not t.hand.finished:
+        raise HTTPException(400, "finish the current hand first")
+    t.deal()
+    return t.snapshot()
+
+
+@router.get("/log")
+def log(table_id: str) -> dict:
+    t = _table(table_id)
+    return {
+        "decisions": [r.as_dict() for r in t.log.records],
+        "chips_lost": round(t.log.total_lost, 2),
+        "verdicts": t.log.by_verdict(),
+        "worst": [r.as_dict() for r in t.log.worst(5)],
+        "by_street": t.log.leaks_by("street"),
+        "by_position": t.log.leaks_by("in_position"),
+    }

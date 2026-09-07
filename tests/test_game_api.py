@@ -1,0 +1,173 @@
+"""The playable-table endpoints, and the key-normalisation bug they exposed.
+
+A Range built with combos in deck order and one built in rank order used to be
+different objects with the same contents, so `to_grid` missed almost every
+cell: a 642-combo inferred range lit six of 169 squares. That is the kind of
+bug that produces a plausible-looking dashboard rather than an error, so it
+gets a test at the Range level as well as through the API.
+"""
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import app
+from engine.cards import cards
+from engine.ranges import Range
+
+client = TestClient(app)
+
+
+# ------------------------------------------------- key normalisation
+
+def test_range_keys_are_order_independent():
+    a, b = cards("As Kd")
+    forward = Range({(a, b): 1.0})
+    backward = Range({(b, a): 1.0})
+    assert list(forward.weights) == list(backward.weights)
+    assert forward.weights == backward.weights
+
+
+def test_grid_sees_combos_given_in_deck_order():
+    """Range inference builds keys in deck order; the grid must still find them."""
+    from engine.cards import DECK
+    import itertools
+    deck_order = {(x, y): 1.0
+                  for x, y in itertools.combinations(DECK, 2)}
+    r = Range(deck_order)
+    grid = r.to_grid()
+    assert len(grid) == 169, f"only {len(grid)} of 169 cells found"
+    assert all(v == pytest.approx(1.0) for v in grid.values())
+
+
+# ------------------------------------------------------------ table
+
+def _new(**kw):
+    body = {"opponents": ["lag"], "starting_stack": 200, "seed": 5}
+    body.update(kw)
+    r = client.post("/api/game/new", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_new_table_deals_a_hand():
+    s = _new()
+    assert s["hand_id"] == 1
+    assert len(s["hero"]) == 2
+    assert s["pot"] > 0
+    assert len(s["seats"]) == 2
+    assert s["seats"][0]["is_hero"]
+    assert s["seats"][1]["persona"] == "lag"
+
+
+def test_unknown_persona_is_rejected():
+    assert client.post("/api/game/new",
+                       json={"opponents": ["wizard"]}).status_code == 400
+
+
+def test_unknown_table_is_404():
+    assert client.get("/api/game/state?table_id=nope").status_code == 404
+
+
+def test_illegal_action_is_rejected():
+    s = _new()
+    if not s["your_turn"]:
+        pytest.skip("bots closed the action before hero could act")
+    r = client.post("/api/game/act", json={"table_id": s["table_id"],
+                                           "type": "raise", "amount": 999999})
+    assert r.status_code == 400
+
+
+def test_unknown_action_type_is_rejected():
+    s = _new()
+    r = client.post("/api/game/act", json={"table_id": s["table_id"],
+                                           "type": "telepathy"})
+    assert r.status_code == 400
+
+
+def _play(s, hands=4, quiz=False):
+    tid = s["table_id"]
+    seen_analysis = None
+    played = 0
+    for _ in range(300):
+        if s["finished"]:
+            played += 1
+            if played >= hands:
+                return s, seen_analysis
+            s = client.post(f"/api/game/next?table_id={tid}").json()
+            continue
+        if not s["your_turn"]:
+            s = client.get(f"/api/game/state?table_id={tid}").json()
+            continue
+        if s.get("analysis") and seen_analysis is None:
+            seen_analysis = s["analysis"]
+        legal = s["legal"]
+        pick = (next((a for a in legal if a["type"] == "check"), None)
+                or next((a for a in legal if a["type"] == "call"), None)
+                or legal[0])
+        s = client.post("/api/game/act",
+                        json={"table_id": tid, "type": pick["type"],
+                              "amount": pick["amount"]}).json()
+    return s, seen_analysis
+
+
+def test_playing_hands_accumulates_a_decision_log():
+    s, _ = _play(_new(), hands=4)
+    assert s["session"]["decisions"] > 0
+    assert s["session"]["chips_lost"] >= 0
+    log = client.get(f"/api/game/log?table_id={s['table_id']}").json()
+    assert len(log["decisions"]) == s["session"]["decisions"]
+    assert log["by_street"], "no per-street breakdown"
+    # street labels must be readable, not raw enum values
+    assert set(log["by_street"]) <= {"preflop", "flop", "turn", "river"}
+
+
+def test_every_logged_decision_carries_a_full_feature_vector():
+    s, _ = _play(_new(), hands=4)
+    log = client.get(f"/api/game/log?table_id={s['table_id']}").json()
+    assert log["decisions"]
+    keys = set(log["decisions"][0]["features"])
+    assert len(keys) >= 15
+    for d in log["decisions"]:
+        assert set(d["features"]) == keys, "feature vector is not stable"
+        assert all(isinstance(v, (int, float)) for v in d["features"].values())
+
+
+def test_the_inferred_range_reaches_the_dashboard():
+    """The grid must populate from villain's own play, not be left blank."""
+    _, analysis = _play(_new(quiz=False), hands=6)
+    if analysis is None:
+        pytest.skip("no hand reached a postflop hero decision")
+    assert 0.0 <= analysis["equity"]["value"] <= 1.0
+    assert analysis["distribution"], "no equity curve"
+    assert analysis["categories"], "no combo breakdown"
+    # the fix: a real inferred range lights most of the grid, not a handful
+    assert len(analysis["grid"]) > 100, (
+        f"only {len(analysis['grid'])} grid cells populated")
+
+
+def test_quiz_mode_scores_the_action_taken():
+    s = _new(quiz=True)
+    tid = s["table_id"]
+    for _ in range(60):
+        if s["finished"]:
+            s = client.post(f"/api/game/next?table_id={tid}").json()
+            continue
+        if not s["your_turn"]:
+            s = client.get(f"/api/game/state?table_id={tid}").json()
+            continue
+        legal = s["legal"]
+        pick = legal[0]
+        s = client.post("/api/game/act",
+                        json={"table_id": tid, "type": pick["type"],
+                              "amount": pick["amount"]}).json()
+        sc = s.get("last_score")
+        if sc:
+            assert sc["verdict"] in {"optimal", "close", "mistake"}
+            assert sc["ev_gap"] >= 0
+            assert sc["options"], "no options priced"
+            evs = [o["ev"] for o in sc["options"]]
+            assert evs == sorted(evs, reverse=True), "options not ranked"
+            return
+    pytest.fail("no scored decision produced")
