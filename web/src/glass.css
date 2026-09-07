@@ -20,8 +20,9 @@
  *    cells, or the equity curve trades legibility for decoration, and this
  *    dashboard exists to be read.
  *
- * Glass also needs something behind it or it is just a dark box. The ambient
- * washes on body::before are what it refracts.
+ * Glass also needs something behind it or it is just a dark box. <Backdrop />
+ * -- the tonal suit monogram under one off-white key light -- is what it
+ * refracts, and its light position is why every specular edge here is on top.
  */
 
 .glass,

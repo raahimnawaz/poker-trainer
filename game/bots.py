@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from .personas import Persona
 from .state import Action, ActionType, Hand, Player
-from .strength import effective_strength
+from .strength import effective_strength, strength_table
 
 
 def _soft(strength: float, threshold: float, temperature: float = 0.05) -> float:
@@ -43,17 +43,30 @@ class RuleBot:
     def current_persona(self) -> Persona:
         return self.persona.tilted(self.tilt) if self.tilt > 0 else self.persona
 
-    def action_probabilities(self, hand: Hand, me: Player) -> dict[Action, float]:
+    def action_probabilities(self, hand: Hand, me: Player,
+                             table: dict | None = None) -> dict[Action, float]:
         """The distribution this bot would sample from in this spot.
 
-        Exposed rather than kept internal so range inference can invert it.
+        Exposed rather than kept internal so range inference can invert it:
+        pass a precomputed strength `table` and this can be evaluated once per
+        candidate holding without recomputing the field each time.
         """
         p = self.current_persona()
         legal = hand.legal_actions(me)
         if not legal:
             return {}
 
-        strength = effective_strength(me.hole, hand.board)
+        # The bot and the inference that inverts it MUST score strength the
+        # same way, or they are not the same function. They used to differ:
+        # act() took the exact showdown_strength while inference passed the
+        # fast bulk table, and the table's ~0.03 error was enough to cross the
+        # hard threshold at strength < 0.35, so a hand that had genuinely bet
+        # was evaluated as pure-check and assigned zero likelihood.
+        # strength_table is cached per board, so defaulting to it is also
+        # cheaper than the exact path.
+        if table is None and hand.board:
+            table = strength_table(hand.board)
+        strength = effective_strength(me.hole, hand.board, table)
         to_call = hand.current_bet - me.committed
         pot = hand.pot
         price = to_call / (pot + to_call) if to_call > 0 else 0.0
@@ -119,8 +132,16 @@ class RuleBot:
                       0.9 * (1.0 - p.fold_to_cbet) * max(strength, 0.05))
             self._add(w, by_type, ActionType.FOLD,
                       p.fold_to_cbet * max(0.0, price + 0.15 - strength) * 3.0)
-            if strength < 0.35 and self.rng.random() < p.bluff_freq * 0.5:
-                self._add_aggression(w, by_type, p, strength, weight=0.5)
+            if strength < 0.35:
+                # Bluff weight goes into the mixture directly. It used to be
+                # gated on self.rng.random(), which broke two things: the
+                # policy was not a pure function of the spot, so range
+                # inference could evaluate a distribution that assigned zero
+                # to the action the bot had actually taken; and inference
+                # calling this 1225 times consumed the bot's RNG stream and
+                # changed its subsequent play. Randomness belongs in act().
+                self._add_aggression(w, by_type, p, strength,
+                                     weight=0.5 * p.bluff_freq)
             # never fold the nuts, never call off with nothing for free
             if strength > 0.92:
                 w.update({a: 0.0 for a in by_type.get(ActionType.FOLD, [])})

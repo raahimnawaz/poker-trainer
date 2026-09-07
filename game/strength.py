@@ -17,7 +17,7 @@ import json
 import os
 from collections import Counter
 
-from engine.cards import DECK, RANKS
+from engine.cards import DECK, RANKS, card
 from engine.equity import _BIT, mask
 from engine.evaluator import rank7
 from engine.ranges import GRID_RANKS
@@ -75,6 +75,58 @@ def showdown_strength(hole, board) -> float:
     return (ahead + tied / 2) / total if total else 0.0
 
 
+@functools.lru_cache(maxsize=64)
+def _strength_table(board_key: tuple[str, ...]) -> dict[tuple, float]:
+    """Showdown strength of *every* possible holding on a board, in one pass.
+
+    Range inference asks this question 1326 times per observed action, and
+    calling `showdown_strength` that often would be O(n^2) in the number of
+    holdings. Sorting once and walking the ranks is O(n log n) and answers all
+    of them.
+
+    Slight approximation, and worth stating: a holding is scored against the
+    whole pool rather than against the pool minus its own two cards, which is
+    about 8% of the field. `showdown_strength` stays exact for single queries;
+    `test_strength_table_agrees_with_the_exact_calculation` pins how far apart
+    they are allowed to drift.
+    """
+    board = [card(c) for c in board_key]
+    dead = mask(board)
+    pool = [c for c in DECK if not (_BIT[c] & dead)]
+
+    scored = []
+    for i, a in enumerate(pool):
+        for b in pool[i + 1:]:
+            scored.append((rank7([a, b] + board), (a, b)))
+    scored.sort(key=lambda x: x[0])
+
+    total = len(scored)
+    out: dict[tuple, float] = {}
+    i = 0
+    while i < total:
+        j = i
+        while j < total and scored[j][0] == scored[i][0]:
+            j += 1
+        # everything below this rank is beaten; everything at it chops
+        s = (i + (j - i) / 2) / total
+        for k in range(i, j):
+            out[scored[k][1]] = s
+        i = j
+    return out
+
+
+def strength_table(board) -> dict[tuple, float]:
+    """Cached strength lookup for a board. Keys are (Card, Card) either way round."""
+    table = _strength_table(tuple(sorted(str(c) for c in board)))
+    return table
+
+
+def table_strength(hole, table: dict[tuple, float]) -> float:
+    """Look a holding up in a strength table, whichever order it is given in."""
+    a, b = hole
+    return table.get((a, b), table.get((b, a), 0.0))
+
+
 def draw_value(hole, board) -> float:
     """Rough worth of the draws a hand holds, as a strength-equivalent.
 
@@ -112,9 +164,15 @@ def draw_value(hole, board) -> float:
     return best
 
 
-def effective_strength(hole, board) -> float:
-    """What a bot acts on: made-hand strength, lifted by any draw it holds."""
+def effective_strength(hole, board, table: dict | None = None) -> float:
+    """What a bot acts on: made-hand strength, lifted by any draw it holds.
+
+    Pass `table` (from `strength_table`) to score many holdings on one board
+    without recomputing the field each time -- that is the path range inference
+    uses.
+    """
     if not board:
         return preflop_percentile(hole)
-    made = showdown_strength(hole, board)
+    made = (table_strength(hole, table) if table is not None
+            else showdown_strength(hole, board))
     return max(made, draw_value(hole, board) * (1.0 - made) + made * 0.85)
