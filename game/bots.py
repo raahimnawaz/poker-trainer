@@ -121,17 +121,22 @@ class RuleBot:
     def _postflop(self, w, by_type, p: Persona, strength: float,
                   price: float, to_call: int) -> None:
         if to_call > 0:
-            # value raise
+            # Continuing is a soft threshold on strength *relative to the
+            # price*, so it scales properly with bet size. The previous version
+            # added a flat call weight that barely moved with price, which made
+            # these bots call a hundred-times-pot overbet about a third of the
+            # time -- and a decision engine scoring against them then correctly
+            # concluded that jamming 398 into a pot of 4 was the best play.
+            # `margin` is how far from the break-even price a persona is willing
+            # to stray: negative for a station, positive for a nit.
+            margin = 0.22 - 0.42 * (1.0 - p.fold_to_cbet)
+            keep_going = _soft(strength, price + margin, temperature=0.12)
+
             if strength > 0.80:
                 self._add_aggression(w, by_type, p, strength,
                                      weight=0.35 + 0.6 * p.aggression)
-            self._add(w, by_type, ActionType.CALL,
-                      1.0 if strength > price + 0.10 else 0.0)
-            # calling down light is what a station is
-            self._add(w, by_type, ActionType.CALL,
-                      0.9 * (1.0 - p.fold_to_cbet) * max(strength, 0.05))
-            self._add(w, by_type, ActionType.FOLD,
-                      p.fold_to_cbet * max(0.0, price + 0.15 - strength) * 3.0)
+            self._add(w, by_type, ActionType.CALL, keep_going)
+            self._add(w, by_type, ActionType.FOLD, 1.0 - keep_going)
             if strength < 0.35:
                 # Bluff weight goes into the mixture directly. It used to be
                 # gated on self.rng.random(), which broke two things: the

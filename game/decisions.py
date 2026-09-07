@@ -1,0 +1,314 @@
+"""Scoring a decision, and recording it for later.
+
+Two jobs that belong together because they need the same computation:
+
+  * Quiz mode needs to know what each option was worth, so it can tell you how
+    much your choice cost.
+  * The leak detector needs a feature vector for every decision you ever made,
+    labelled with that cost. Capturing it from the first hand rather than
+    retrofitting later is the difference between having a dataset and wishing
+    you had one.
+
+Fold equity is computed, not guessed. Most tools hand you a slider and ask how
+often you think villain folds. Here villain's policy is known, so the answer is
+available: evaluate their response across their inferred range and count how
+much of it folds. The same pass gives the range that *continues*, which is the
+range a raise actually has to beat -- and that is a different, stronger range
+than the one villain started with.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+
+from engine.analysis import breakdown
+from engine.equity import equity_vs_range
+from engine.ranges import Range
+
+from .state import Action, ActionType, Hand, Player, Street
+from .strength import draw_value, effective_strength, strength_table
+
+
+@dataclass(frozen=True)
+class Option:
+    """One action hero could take, and what it is worth in chips."""
+
+    action: str
+    ev: float
+    fold_equity: float | None = None      # None where the action cannot fold anyone
+    equity_when_called: float | None = None
+
+    @property
+    def label(self) -> str:
+        return self.action
+
+
+@dataclass
+class Scored:
+    """Every option in a spot, ranked, plus what it cost to pick one."""
+
+    options: list[Option]
+    chosen: str
+    equity: float
+
+    @property
+    def best(self) -> Option:
+        return max(self.options, key=lambda o: o.ev)
+
+    @property
+    def taken(self) -> Option:
+        for o in self.options:
+            if o.action == self.chosen:
+                return o
+        return self.best
+
+    @property
+    def ev_gap(self) -> float:
+        """Chips given up versus the best available action. Never negative."""
+        return max(0.0, self.best.ev - self.taken.ev)
+
+    @property
+    def verdict(self) -> str:
+        gap = self.ev_gap
+        if gap < 0.5:
+            return "optimal"
+        if gap < 2.0:
+            return "close"
+        return "mistake"
+
+
+def _response(hand: Hand, villain: Player, bot, raise_to: int,
+              villain_range: Range) -> tuple[float, Range]:
+    """How villain's range answers a raise: (fold share, the range that continues).
+
+    Evaluated against a copy of the state with the raise applied, so villain's
+    policy sees the real price rather than the current one.
+    """
+    saved = (hand.current_bet, hand.min_raise, villain.hole)
+    increment = raise_to - hand.current_bet
+    hand.current_bet = raise_to
+    hand.min_raise = max(hand.min_raise, increment)
+
+    table = strength_table(hand.board) if hand.board else None
+    folds = 0.0
+    total = 0.0
+    continuing: dict[tuple, float] = {}
+    try:
+        for combo, w in villain_range.weighted_combos():
+            if w <= 0:
+                continue
+            villain.hole = list(combo)
+            probs = bot.action_probabilities(hand, villain, table=table)
+            p_fold = sum(v for a, v in probs.items() if a.type is ActionType.FOLD)
+            folds += w * p_fold
+            total += w
+            if p_fold < 1.0:
+                continuing[combo] = w * (1.0 - p_fold)
+    finally:
+        hand.current_bet, hand.min_raise, villain.hole = saved
+
+    if total <= 0:
+        return 0.0, villain_range
+    return folds / total, Range(continuing, label="continues")
+
+
+def score(hand: Hand, seat: int, villain_range: Range,
+          villain_seat: int | None = None, villain_bot=None,
+          chosen: Action | None = None) -> Scored:
+    """Value every legal action for `seat` against an assumed villain range."""
+    me = hand.players[seat]
+    pot = float(hand.pot)
+    to_call = float(hand.current_bet - me.committed)
+
+    eq = equity_vs_range(me.hole, villain_range, hand.board).equity
+    options: list[Option] = []
+
+    for act in hand.legal_actions(me):
+        if act.type is ActionType.FOLD:
+            options.append(Option("fold", 0.0))
+
+        elif act.type is ActionType.CHECK:
+            # Checking keeps the pot as it is; measured against folding, which
+            # is worth nothing, a free look at the next card is worth hero's
+            # share of the pot already out there.
+            options.append(Option("check", eq * pot))
+
+        elif act.type is ActionType.CALL:
+            options.append(Option("call", eq * (pot + to_call) - to_call))
+
+        else:
+            cost = float(act.amount - me.committed)
+            name = f"{act.type.value} to {act.amount}"
+            if villain_bot is not None and villain_seat is not None:
+                fold_share, continues = _response(
+                    hand, hand.players[villain_seat], villain_bot,
+                    act.amount, villain_range)
+                if len(continues):
+                    eq_called = equity_vs_range(
+                        me.hole, continues, hand.board).equity
+                else:
+                    eq_called = 1.0
+                final = pot + 2 * cost
+                ev = (fold_share * pot
+                      + (1 - fold_share) * (eq_called * final - cost))
+                options.append(Option(name, ev, fold_share, eq_called))
+            else:
+                # No policy to ask: fall back to equity with no fold equity at
+                # all, which is the pessimistic bound rather than a guess.
+                final = pot + 2 * cost
+                options.append(Option(name, eq * final - cost, 0.0, eq))
+
+    label = _name(chosen) if chosen is not None else ""
+    return Scored(options, label, eq)
+
+
+def _name(action: Action) -> str:
+    if action.type in (ActionType.BET, ActionType.RAISE):
+        return f"{action.type.value} to {action.amount}"
+    return action.type.value
+
+
+# ------------------------------------------------------------ the log
+
+@dataclass
+class DecisionRecord:
+    """One decision, with everything needed to learn from it later.
+
+    `features` is deliberately flat and numeric: it is the row that goes into
+    the leak detector, and `ev_gap` is its label.
+    """
+
+    hand_id: int
+    street: str
+    seat: int
+    hole: list[str]
+    board: list[str]
+    pot: float
+    to_call: float
+    stack: float
+    chosen: str
+    best: str
+    ev_gap: float
+    verdict: str
+    equity: float
+    options: dict[str, float]
+    features: dict[str, float]
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def features_of(hand: Hand, seat: int, equity: float,
+                confidence: float = 0.0) -> dict[str, float]:
+    """The feature vector for one decision.
+
+    Kept to quantities available *at decision time* -- nothing here may depend
+    on how the hand turned out, or the leak detector would be learning from
+    information the player did not have.
+    """
+    me = hand.players[seat]
+    pot = float(hand.pot)
+    to_call = float(hand.current_bet - me.committed)
+    board = hand.board
+    n = len(hand.in_hand)
+
+    ranks = [str(c)[0] for c in board]
+    suits = [str(c)[1] for c in board]
+
+    return {
+        "street": float(hand.street.value),
+        "equity": equity,
+        "pot": pot,
+        "to_call": to_call,
+        "price": to_call / (pot + to_call) if to_call > 0 else 0.0,
+        "bet_fraction_of_pot": to_call / pot if pot > 0 else 0.0,
+        "spr": me.stack / pot if pot > 0 else 0.0,
+        "stack": float(me.stack),
+        "facing_bet": 1.0 if to_call > 0 else 0.0,
+        "opponents": float(n - 1),
+        "in_position": 1.0 if _in_position(hand, seat) else 0.0,
+        "hand_strength": effective_strength(me.hole, board) if board else 0.0,
+        "draw_value": draw_value(me.hole, board) if board else 0.0,
+        "board_paired": 1.0 if len(set(ranks)) < len(ranks) else 0.0,
+        "board_suited_max": float(max((suits.count(s) for s in set(suits)),
+                                      default=0)),
+        "board_high": float(max(("23456789TJQKA".index(r) for r in ranks),
+                                default=0)),
+        "range_confidence": confidence,
+    }
+
+
+def _in_position(hand: Hand, seat: int) -> bool:
+    """True when everyone still live acts before this seat on later streets."""
+    n = len(hand.players)
+    order = [(seat - hand.button - 1) % n]
+    others = [(i - hand.button - 1) % n
+              for i, p in enumerate(hand.players)
+              if i != seat and not p.folded]
+    return all(order[0] > o for o in others) if others else True
+
+
+@dataclass
+class DecisionLog:
+    """Every decision a player has made this session.
+
+    This is the leak detector's training set, so it is captured from the first
+    hand rather than reconstructed later.
+    """
+
+    records: list[DecisionRecord] = field(default_factory=list)
+
+    def add(self, hand_id: int, hand: Hand, seat: int, scored: Scored,
+            confidence: float = 0.0) -> DecisionRecord:
+        me = hand.players[seat]
+        rec = DecisionRecord(
+            hand_id=hand_id,
+            street=hand.street.name,
+            seat=seat,
+            hole=[str(c) for c in me.hole],
+            board=[str(c) for c in hand.board],
+            pot=float(hand.pot),
+            to_call=float(hand.current_bet - me.committed),
+            stack=float(me.stack),
+            chosen=scored.chosen,
+            best=scored.best.action,
+            ev_gap=scored.ev_gap,
+            verdict=scored.verdict,
+            equity=scored.equity,
+            options={o.action: round(o.ev, 3) for o in scored.options},
+            features=features_of(hand, seat, scored.equity, confidence),
+        )
+        self.records.append(rec)
+        return rec
+
+    # ------------------------------------------------------------ readout
+
+    @property
+    def total_lost(self) -> float:
+        return sum(r.ev_gap for r in self.records)
+
+    def by_verdict(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for r in self.records:
+            out[r.verdict] = out.get(r.verdict, 0) + 1
+        return out
+
+    def worst(self, k: int = 5) -> list[DecisionRecord]:
+        return sorted(self.records, key=lambda r: -r.ev_gap)[:k]
+
+    def leaks_by(self, key: str, buckets: int = 0) -> dict[str, float]:
+        """Where the EV went, grouped by a feature or a field.
+
+        The crude ancestor of the leak detector: no model, just a group-by. It
+        is worth having on its own, and it is the baseline the model has to
+        beat to justify itself.
+        """
+        out: dict[str, float] = {}
+        for r in self.records:
+            if key in r.features:
+                v = r.features[key]
+                label = f"{v:.0f}" if not buckets else \
+                    f"{int(v * buckets) / buckets:.2f}"
+            else:
+                label = str(getattr(r, key, "?"))
+            out[label] = out.get(label, 0.0) + r.ev_gap
+        return dict(sorted(out.items(), key=lambda kv: -kv[1]))
