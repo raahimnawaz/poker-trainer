@@ -127,3 +127,134 @@ export function diverging(t: number): string {
   const c = mid.map((m, i) => Math.round(m + (target[i] - m) * k));
   return `rgb(${c[0]} ${c[1]} ${c[2]})`;
 }
+
+/* ------------------------------------------------------------ the table */
+
+export interface Seat {
+  name: string;
+  stack: number;
+  committed: number;
+  folded: boolean;
+  all_in: boolean;
+  is_hero: boolean;
+  persona: string | null;
+  to_act: boolean;
+}
+
+export interface LegalAction {
+  type: string;
+  amount: number;
+  label: string;
+}
+
+export interface ScoredOption {
+  action: string;
+  ev: number;
+  fold_equity: number | null;
+  equity_when_called: number | null;
+}
+
+export interface LastScore {
+  chosen: string;
+  best: string;
+  ev_gap: number;
+  verdict: "optimal" | "close" | "mistake";
+  equity: number;
+  options: ScoredOption[];
+}
+
+/** The dashboard bands, computed against the *inferred* range. */
+export interface GameAnalysis {
+  equity: { value: number; method: string; ci: number; trials: number };
+  categories: Record<string, number>;
+  crushing: number;
+  crushed_by: number;
+  grid: Record<string, number>;
+  survival: Record<string, number>;
+  combos_after: number;
+  distribution: ComboRow[];
+  confidence: number;
+  observations: number;
+}
+
+export interface TableState {
+  table_id: string;
+  hand_id: number;
+  quiz: boolean;
+  street: string;
+  finished: boolean;
+  your_turn: boolean;
+  hero: string[];
+  board: string[];
+  pot: number;
+  to_call: number;
+  seats: Seat[];
+  legal: LegalAction[];
+  events: string[];
+  revealed: Record<string, string[]>;
+  range: {
+    text: string;
+    confidence: number;
+    observations: number;
+    combos: number;
+  };
+  analysis: GameAnalysis | null;
+  last_score: LastScore | null;
+  session: {
+    decisions: number;
+    chips_lost: number;
+    verdicts: Record<string, number>;
+  };
+}
+
+export interface DecisionRow {
+  hand_id: number;
+  street: string;
+  hole: string[];
+  board: string[];
+  chosen: string;
+  best: string;
+  ev_gap: number;
+  verdict: string;
+  equity: number;
+  features: Record<string, number>;
+}
+
+export interface SessionLog {
+  decisions: DecisionRow[];
+  chips_lost: number;
+  verdicts: Record<string, number>;
+  worst: DecisionRow[];
+  by_street: Record<string, number>;
+  by_position: Record<string, number>;
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const b = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(b.detail ?? "request failed");
+  }
+  return res.json();
+}
+
+export const newTable = (opponents: string[], quiz: boolean) =>
+  post<TableState>("/api/game/new", { opponents, quiz, starting_stack: 200 });
+
+export const act = (table_id: string, a: LegalAction) =>
+  post<TableState>("/api/game/act", { table_id, type: a.type, amount: a.amount });
+
+export const nextHand = (table_id: string) =>
+  post<TableState>(`/api/game/next?table_id=${table_id}`, {});
+
+export async function fetchLog(table_id: string): Promise<SessionLog> {
+  const res = await fetch(`${BASE}/api/game/log?table_id=${table_id}`);
+  if (!res.ok) throw new Error("could not load the session log");
+  return res.json();
+}
+
+export const PERSONAS = ["nit", "tag", "lag", "station", "maniac"] as const;

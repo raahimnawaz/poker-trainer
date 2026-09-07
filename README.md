@@ -6,7 +6,7 @@ and what the pot is offering you.
 
 ## Status
 
-**Phases 1-3 complete.** 60 tests passing. Web dashboard running.
+**Phases 1-4 complete.** 96 tests passing. Playable table with a live dashboard.
 
 | Module | Does |
 |---|---|
@@ -24,9 +24,25 @@ and what the pot is offering you.
 | `game/table.py` | Session runner and tracking statistics |
 | `dashboard.py` | Terminal rendering of all four bands |
 | `api/main.py` | FastAPI: one /analyze endpoint returning every band |
-| `web/` | Vite + React dashboard, four bands and a styleguide |
+| `game/range_inference.py` | Posterior over villain's holding, from their own policy |
+| `game/decisions.py` | EV of every option, plus the decision log |
+| `api/game.py` | Playable table endpoints |
+| `web/` | Vite + React: play mode, analyse mode, styleguide |
 
-Not yet built: quiz mode, opponent modelling, CFR.
+Not yet built: the learned opponent model, the leak detector, CFR.
+
+## The idea
+
+Villain's range is **not something you type**. Their policy is a known
+function, so the range consistent with their actions is computable: for each
+of the 1326 combos, ask what probability they would have assigned to the action
+they took, and weight the holding by it. The grid narrows as they act, and the
+confidence readout says how much of a read you have actually earned -- six
+passive actions yield about 2%, three aggressive ones nine times that.
+
+Fold equity is computed the same way. Most tools give you a slider and ask how
+often you think villain folds; here the answer is available, along with the
+range that *continues*, which is what a raise actually has to beat.
 
 ## Running it
 

@@ -6,6 +6,7 @@ import { Band2Equity } from "./components/Band2Equity";
 import { Band3Decision } from "./components/Band3Decision";
 import { Band4Runouts } from "./components/Band4Runouts";
 import { Styleguide } from "./Styleguide";
+import { Table } from "./components/Table";
 
 const PRESETS: { name: string; req: Partial<AnalyzeRequest> }[] = [
   { name: "ace-high vs strong", req: { hero: "As Kd", board: "Qh 7s 2c", range: "22+,ATs+,KQs,AQo+,KQo", pot: 150, to_call: 50 } },
@@ -29,6 +30,7 @@ export default function App() {
   const [showGuide, setShowGuide] = useState(
     () => new URLSearchParams(location.search).has("styleguide")
   );
+  const [mode, setMode] = useState<"play" | "analyse">("play");
   const latest = useRef(0);
 
   const run = useCallback(async (r: AnalyzeRequest) => {
@@ -47,11 +49,13 @@ export default function App() {
     }
   }, []);
 
-  // Debounced: typing a board should not fire a request per keystroke.
+  // Debounced: typing a board should not fire a request per keystroke. Gated
+  // on the mode so playing a hand does not also drive the analyse endpoint.
   useEffect(() => {
+    if (mode !== "analyse") return;
     const t = setTimeout(() => run(req), 250);
     return () => clearTimeout(t);
-  }, [req, run]);
+  }, [req, run, mode]);
 
   if (showGuide) return <Styleguide onBack={() => setShowGuide(false)} />;
 
@@ -68,11 +72,26 @@ export default function App() {
         <span className="muted" style={{ fontSize: "var(--t-12)" }}>
           not just what your equity is — why
         </span>
-        <button style={{ marginLeft: "auto" }} onClick={() => setShowGuide(true)}>
-          styleguide
-        </button>
+        <span style={{ marginLeft: "auto", display: "flex", gap: "var(--s-1)" }}>
+          {(["play", "analyse"] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              style={{
+                borderColor: mode === m ? "var(--gold)" : "var(--line)",
+                color: mode === m ? "var(--gold-bright)" : "var(--text-secondary)",
+              }}
+            >
+              {m}
+            </button>
+          ))}
+          <button onClick={() => setShowGuide(true)}>styleguide</button>
+        </span>
       </header>
 
+      {mode === "play" && <Table />}
+
+      {mode === "analyse" && <>
       <section className="panel" style={{ padding: "var(--s-3) var(--s-4)", marginBottom: "var(--s-3)" }}>
         <div style={{ display: "flex", gap: "var(--s-4)", flexWrap: "wrap", alignItems: "flex-end" }}>
           <Field label="your hand" width={110}>
@@ -131,6 +150,7 @@ export default function App() {
           <Band4Runouts data={data} />
         </div>
       )}
+      </>}
     </div>
   );
 }
