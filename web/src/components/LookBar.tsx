@@ -1,20 +1,12 @@
-import { DECKS, FACES, FONTS, useLook, type Font } from "../prefs";
+import { DECKS, FACES, useLook } from "../prefs";
 
-/** Card face, card back and font: small switches under the header. */
+/** Card face and card back: small switches under the header. */
 export function LookBar() {
-  const { face, setFace, deck, setDeck, font, setFont } = useLook();
+  const { face, setFace, deck, setDeck } = useLook();
   return (
     <div className="look-bar">
       <Toggle label="cards" options={FACES} value={face} onChange={setFace} />
       <Toggle label="backs" options={DECKS} value={deck} onChange={setDeck} />
-      <label className="look-group">
-        <span className="band-label">font</span>
-        <select value={font} onChange={(e) => setFont(e.target.value as Font)}>
-          {Object.entries(FONTS).map(([k, name]) => (
-            <option key={k} value={k}>{name}</option>
-          ))}
-        </select>
-      </label>
     </div>
   );
 }

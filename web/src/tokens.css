@@ -121,26 +121,6 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* Font candidates, switched from the look bar (prefs.ts). Each pairs a UI
- * face with a mono for figures; the mono must keep tabular, unambiguous
- * digits, since every number on the dashboard is set in it. */
-:root[data-font="sora"] {
-  --font: "Sora Variable", "Inter Variable", system-ui, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-}
-:root[data-font="manrope"] {
-  --font: "Manrope Variable", "Inter Variable", system-ui, sans-serif;
-  --mono: "DM Mono", ui-monospace, Menlo, monospace;
-}
-:root[data-font="outfit"] {
-  --font: "Outfit Variable", "Inter Variable", system-ui, sans-serif;
-  --mono: "Geist Mono Variable", ui-monospace, Menlo, monospace;
-}
-:root[data-font="cinzel"] {
-  --font: "Manrope Variable", "Inter Variable", system-ui, sans-serif;
-  --mono: "DM Mono", ui-monospace, Menlo, monospace;
-  --font-display: "Cinzel", Georgia, serif;
-}
 h1, .band-label { font-family: var(--font-display); }
 
 * { box-sizing: border-box; }
