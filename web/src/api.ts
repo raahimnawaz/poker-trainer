@@ -209,6 +209,8 @@ export interface TableState {
   steps?: ReplayFrame[];
   range: {
     text: string;
+    /** Name of the opponent the read, the scoring and the hint are about. */
+    seat: string | null;
     confidence: number;
     observations: number;
     combos: number;

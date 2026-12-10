@@ -207,7 +207,7 @@ export function Table() {
                 min={state.raise_bounds.min} max={state.raise_bounds.max}
                 pot={state.pot} owed={state.to_call}
                 currentBet={state.to_call + hero.committed}
-                busy={busy} tableId={state.table_id} hint={hint}
+                busy={busy} tableId={state.table_id} hint={hint} villain={state.range.seat}
                 onAct={(a) => guard(() => act(state.table_id, a))} />
             )}
           </>

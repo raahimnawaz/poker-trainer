@@ -17,7 +17,7 @@ const PRESETS: { label: string; f: number | "min" | "max" }[] = [
  * bet plus f times the pot after calling, so "½" here is the same size the
  * quiz values as ½ pot. Mount it with a key per decision so it resets.
  */
-export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct, tableId, hint }: {
+export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct, tableId, hint, villain }: {
   type: "bet" | "raise";
   min: number;
   max: number;
@@ -29,6 +29,8 @@ export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct, t
   tableId: string;
   /** Show how their range would answer this size. Gives the quiz away. */
   hint: boolean;
+  /** Whose answer the hint shows. */
+  villain?: string | null;
 }) {
   const [to, setTo] = useState(min);
   const [preview, setPreview] = useState<SizePreview | null>(null);
@@ -84,7 +86,7 @@ export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct, t
       </button>
       {hint && (
         <div className="size-hint" aria-live="polite">
-          <span className="muted">at {to}:</span>
+          <span className="muted">{villain ? `${villain} at ${to}:` : `at ${to}:`}</span>
           <span className="size-hint-bar" role="img"
                 aria-label={shown ? `they fold ${pct0(shown.fold)}, call ${pct0(shown.call)}, re-raise ${pct0(shown.reraise)}` : "working out"}>
             <span style={{ flexGrow: shown?.fold ?? 1, background: "var(--pos)" }} />

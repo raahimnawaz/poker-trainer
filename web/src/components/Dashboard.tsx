@@ -107,8 +107,8 @@ function Vitals({ state, trail }: { state: TableState; trail: TrailPoint[] }) {
     <div className="vitals">
       <Vital label="your equity" gold spark={trail.map((t) => t.equity)}
              value={eq === null ? "—" : pct(eq)}
-             sub={a ? (a.equity.method === "exact" ? "exact, vs their inferred range"
-               : `±${pct(a.equity.ci, 1)}, vs their inferred range`) : "no range read yet"} />
+             sub={a ? (a.equity.method === "exact" ? `exact, vs ${state.range.seat ?? "their"} inferred range`
+               : `±${pct(a.equity.ci, 1)}, vs ${state.range.seat ?? "their"} inferred range`) : "no range read yet"} />
       <Vital label="equity needed"
              value={req === null ? "—" : pct(req)}
              sub={req === null ? "nothing to call" : `call ${state.to_call} into ${state.pot}`} />
@@ -116,7 +116,7 @@ function Vitals({ state, trail }: { state: TableState; trail: TrailPoint[] }) {
              value={edge === null ? "—" : `${edge >= 0 ? "+" : ""}${(edge * 100).toFixed(1)}`}
              mark={edge === null ? undefined : edge >= 0 ? "var(--pos)" : "var(--neg)"}
              sub={edge === null ? "needs a bet to face" : edge >= 0 ? "points ahead of the price" : "points short of the price"} />
-      <Vital label="read on them" spark={trail.map((t) => t.confidence)}
+      <Vital label={state.range.seat ? `read on ${state.range.seat}` : "read on them"} spark={trail.map((t) => t.confidence)}
              value={a ? pct0(a.confidence) : "—"}
              sub={a ? `${a.observations} action${a.observations === 1 ? "" : "s"}, ${Math.round(a.combos_after)} combos left` : "they have not acted"} />
       <Vital label="last decision"

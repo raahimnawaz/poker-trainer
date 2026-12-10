@@ -175,7 +175,7 @@ class Table:
 
         # Score before the state moves on. Only quiz mode pays for the villain
         # policy sweep, which is the expensive half.
-        villain = next(iter(self.trackers), None)
+        villain = self.villain_seat()
         if villain is not None:
             rng = self.trackers[villain].to_range()
             sc = score(h, HERO, rng,
@@ -211,12 +211,29 @@ class Table:
         self._frame(f"{street}: you {action}", actor=HERO)
         self.run_bots()
 
+    def villain_seat(self) -> int | None:
+        """The opponent hero is playing against right now.
+
+        Everything that reads one villain -- scoring, the dashboard, the size
+        hint, the replay -- asks here. It used to take the first opponent
+        picked, folded or not: three-handed against a nit and a station, 109
+        of 157 hero decisions were scored against a nit who had already
+        folded. Now: of the opponents still in the hand, the one with the most
+        in this street (the bet hero faces), and on a tie the first in seat
+        order. None once every opponent has folded.
+        """
+        h = self.hand
+        live = [s for s in self.trackers if not h.players[s].folded]
+        if not live:
+            return None
+        return max(live, key=lambda s: (h.players[s].committed, -s))
+
     # ------------------------------------------------------------ replay
 
     def _frame(self, label: str, actor: int | None = None) -> None:
         """Record the hand as it stands now. Cheap: no equity here."""
         h = self.hand
-        seat = next(iter(self.trackers), None)
+        seat = self.villain_seat()
         tracker = self.trackers.get(seat) if seat is not None else None
         self.frames.append({
             "label": label,
@@ -284,7 +301,7 @@ class Table:
         bounds = h.raise_bounds(hero)
         if not bounds or not bounds[1] <= amount <= bounds[2]:
             raise HTTPException(400, "size out of bounds")
-        seat = next(iter(self.trackers), None)
+        seat = self.villain_seat()
         if seat is None:
             raise HTTPException(400, "no opponent to ask")
         rng = self.trackers[seat].to_range()
@@ -300,7 +317,7 @@ class Table:
     # ------------------------------------------------------------ readout
 
     def villain_range(self) -> tuple[Range, float, int]:
-        seat = next(iter(self.trackers), None)
+        seat = self.villain_seat()
         if seat is None:
             return Range.full(), 0.0, 0
         t = self.trackers[seat]
@@ -399,6 +416,8 @@ class Table:
             "steps": self.recent_steps(),
             "range": {
                 "text": f"inferred from {seen} action(s)",
+                "seat": (h.players[v].name if (v := self.villain_seat()) is not None
+                         else None),
                 "confidence": confidence,
                 "observations": seen,
                 "combos": len(rng),

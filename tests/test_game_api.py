@@ -398,3 +398,48 @@ def test_steps_start_at_heros_last_action():
                                            "amount": pick["amount"]}).json()
     assert ": you " in s["steps"][0]["label"]
     assert all("_range" not in f for f in s["steps"])
+
+
+def test_scoring_never_reads_an_opponent_who_has_folded():
+    """Three-handed, the villain read must be someone still in the hand.
+
+    It used to be the first opponent picked, folded or not: 109 of 157 hero
+    decisions against a nit and a station were scored against the nit after
+    it had folded.
+    """
+    from api.game import TABLES
+    checked = 0
+    for seed in range(25):
+        s = client.post("/api/game/new", json={"opponents": ["nit", "station"],
+                                               "seed": seed, "quiz": True}).json()
+        tid = s["table_id"]
+        for _ in range(30):
+            if s["finished"]:
+                break
+            t = TABLES[tid]
+            v = t.villain_seat()
+            assert v is not None and not t.hand.players[v].folded
+            assert s["range"]["seat"] == t.hand.players[v].name
+            checked += 1
+            pick = (next((a for a in s["legal"] if a["type"] == "check"), None)
+                    or next((a for a in s["legal"] if a["type"] == "call"), s["legal"][0]))
+            s = client.post("/api/game/act", json={"table_id": tid, "type": pick["type"],
+                                                   "amount": pick["amount"]}).json()
+    assert checked > 50
+
+
+def test_the_read_follows_the_bet_you_face():
+    """Facing a bet, the read is on whoever made it, not just the first seat."""
+    from api.game import TABLES
+    for seed in range(60):
+        s = client.post("/api/game/new", json={"opponents": ["station", "maniac"],
+                                               "seed": seed}).json()
+        t = TABLES[s["table_id"]]
+        if not s["your_turn"] or s["to_call"] <= 0:
+            continue
+        h = t.hand
+        top = max(p.committed for i, p in enumerate(h.players) if i != 0 and not p.folded)
+        v = t.villain_seat()
+        assert h.players[v].committed == top
+        return
+    pytest.skip("no deal had hero facing a bet")
