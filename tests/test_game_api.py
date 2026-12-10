@@ -286,3 +286,103 @@ def test_a_size_outside_the_bounds_is_rejected():
                                            "type": b["type"], "amount": b["min"] - 1})
     assert r.status_code == 400
     assert "any" in r.json()["detail"]
+
+
+# ------------------------------------------------- replay, HUD, showdown
+
+def _finish_hand(s):
+    tid = s["table_id"]
+    for _ in range(100):
+        if s["finished"]:
+            return s
+        legal = s["legal"]
+        pick = (next((a for a in legal if a["type"] == "check"), None)
+                or next((a for a in legal if a["type"] == "call"), None)
+                or legal[0])
+        s = client.post("/api/game/act", json={"table_id": tid, "type": pick["type"],
+                                               "amount": pick["amount"]}).json()
+    pytest.fail("hand did not finish")
+
+
+def test_replay_walks_the_hand_in_order():
+    s = _finish_hand(_new(opponents=["station"], seed=3))
+    r = client.get(f"/api/game/replay?table_id={s['table_id']}").json()
+    frames = r["frames"]
+    assert frames[0]["label"] == "blinds posted"
+    assert frames[-1]["label"] in ("showdown", "hand over")
+    assert len(frames) >= 3
+    # the board only ever grows, and each frame's board is a prefix of the next
+    for a, b in zip(frames, frames[1:]):
+        assert b["board"][:len(a["board"])] == a["board"]
+    assert all(f["equity"] is None or 0.0 <= f["equity"] <= 1.0 for f in frames)
+    assert any(f["equity"] is not None for f in frames)
+    assert all("_range" not in f for f in frames)
+
+
+def test_replay_is_cached_per_hand():
+    s = _finish_hand(_new(seed=4))
+    tid = s["table_id"]
+    a = client.get(f"/api/game/replay?table_id={tid}").json()
+    b = client.get(f"/api/game/replay?table_id={tid}").json()
+    assert a == b
+    s = client.post(f"/api/game/next?table_id={tid}").json()
+    c = client.get(f"/api/game/replay?table_id={tid}").json()
+    assert c["hand_id"] == a["hand_id"] + 1
+
+
+def test_hud_counts_hands_and_stays_in_range():
+    s = _new(seed=6)
+    tid = s["table_id"]
+    for _ in range(5):
+        s = _finish_hand(s)
+        s = client.post(f"/api/game/next?table_id={tid}").json()
+    for seat in s["seats"]:
+        hud = seat["hud"]
+        assert hud["hands"] == 5
+        for k in ("vpip", "pfr"):
+            assert 0.0 <= hud[k] <= 1.0
+        assert hud["pfr"] <= hud["vpip"]
+
+
+def test_showdown_names_each_hand_and_its_five_cards():
+    for seed in range(30):
+        s = _finish_hand(_new(opponents=["station"], seed=seed))
+        sd = s["showdown"]
+        if sd["hands"]:
+            for name, info in sd["hands"].items():
+                assert len(info["best"]) == 5
+                assert set(info["best"]) <= set(s["revealed"][name]) | set(s["board"])
+                assert info["name"]
+            assert sd["winners"]
+            return
+    pytest.fail("no hand reached showdown")
+
+
+def test_preview_fold_share_grows_with_size():
+    for seed in range(40):
+        s = _new(seed=seed)
+        b = s.get("raise_bounds")
+        if s["your_turn"] and b and b["max"] - b["min"] > 10:
+            small = client.post("/api/game/preview", json={
+                "table_id": s["table_id"], "amount": b["min"]}).json()
+            big = client.post("/api/game/preview", json={
+                "table_id": s["table_id"], "amount": b["max"]}).json()
+            assert 0.0 <= small["fold"] <= 1.0
+            assert big["fold"] >= small["fold"]
+            assert small["fold"] + small["continue"] == pytest.approx(1.0)
+            # previewing must not act
+            after = client.get(f"/api/game/state?table_id={s['table_id']}").json()
+            assert after["your_turn"] and after["pot"] == s["pot"]
+            return
+    pytest.skip("no deal let hero raise across a range")
+
+
+def test_preview_rejects_an_out_of_bounds_size():
+    for seed in range(40):
+        s = _new(seed=seed)
+        if s["your_turn"] and s.get("raise_bounds"):
+            r = client.post("/api/game/preview", json={
+                "table_id": s["table_id"], "amount": s["raise_bounds"]["max"] + 1})
+            assert r.status_code == 400
+            return
+    pytest.skip("no deal let hero raise")

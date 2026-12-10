@@ -21,12 +21,15 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from engine.analysis import breakdown
+from engine.equity import equity_vs_range
+from engine.evaluator import best_five, describe
 from engine.ranges import Range
 from game import personas as personas_mod
 from game.bots import RuleBot
-from game.decisions import DecisionLog, score
+from game.decisions import DecisionLog, _response, pot_fraction, score
 from game.personas import ARCHETYPES, Persona
 from game.range_inference import RangeTracker
+from game.table import Stats, tally
 from game.state import (Action, ActionType, Hand, InvalidAction,
                         Player, Street)
 
@@ -60,6 +63,15 @@ class Table:
     events: list[str] = field(default_factory=list)
     last_score: dict | None = None
     revealed: dict[str, list[str]] = field(default_factory=dict)
+    #: Every state the hand passed through, for the replayer. Each frame keeps
+    #: villain's posterior as it stood, so equity can be recomputed per step.
+    frames: list[dict] = field(default_factory=list)
+    replay_cache: dict | None = None
+    #: Per-seat tracking stats across the session: the numbers a HUD shows.
+    stats: list[Stats] = field(default_factory=list)
+    seen_preflop: set[int] = field(default_factory=set)
+    raised_preflop: set[int] = field(default_factory=set)
+    showdown: dict | None = None
     touched: float = field(default_factory=time.monotonic)
     #: FastAPI runs sync endpoints in a threadpool, so two requests for the
     #: same table genuinely run at once. Every mutation below is a
@@ -83,11 +95,18 @@ class Table:
         self.events = []
         self.revealed = {}
         self.last_score = None
+        self.frames = []
+        self.replay_cache = None
+        self.showdown = None
+        self.seen_preflop, self.raised_preflop = set(), set()
+        if not self.stats:
+            self.stats = [Stats(n) for n in self.names]
         # one tracker per opponent, blind to hero's cards
         self.trackers = {
             seat: RangeTracker.uniform(dead=players[HERO].hole)
             for seat in range(len(self.names)) if seat != HERO
         }
+        self._frame("blinds posted")
         self.run_bots()
 
     def run_bots(self) -> None:
@@ -101,10 +120,13 @@ class Table:
                 self.trackers[seat].observe(h, seat, action, self.bots[seat])
             self.events.append(f"{h.street.name.lower()}: "
                                f"{h.players[seat].name} {action}")
+            tally(self.stats[seat], h, seat, h.players[seat], action,
+                  self.seen_preflop, self.raised_preflop)
             h.act(action)
             for t in self.trackers.values():
                 if h.board:
                     t.remove(h.board)
+            self._frame(f"{h.players[seat].name} {action}", actor=seat)
             guard += 1
             if guard > 200:
                 raise RuntimeError("bots failed to yield the action")
@@ -113,8 +135,24 @@ class Table:
 
     def _settle(self) -> None:
         h = self.hand
+        for st in self.stats:
+            st.hands += 1
+        winners = [p.name for p in h.players if p.stack > self.starting_stack]
         if len(h.in_hand) > 1:
             self.revealed = {p.name: [str(c) for c in p.hole] for p in h.in_hand}
+            self.showdown = {
+                "winners": winners,
+                "hands": {
+                    p.name: {
+                        "name": describe(p.hole + h.board),
+                        "best": [str(c) for c in best_five(p.hole + h.board)],
+                    }
+                    for p in h.in_hand
+                },
+            }
+        else:
+            self.showdown = {"winners": winners, "hands": {}}
+        self._frame("showdown" if len(h.in_hand) > 1 else "hand over")
         for i, p in enumerate(h.players):
             delta = p.stack - self.starting_stack
             self.bots[i].observe_result(delta > 0, h.pot, self.starting_stack)
@@ -162,11 +200,86 @@ class Table:
             }
 
         self.events.append(f"{h.street.name.lower()}: you {action}")
+        tally(self.stats[HERO], h, HERO, h.players[HERO], action,
+              self.seen_preflop, self.raised_preflop)
         h.act(action)
         for t in self.trackers.values():
             if h.board:
                 t.remove(h.board)
+        self._frame(f"you {action}", actor=HERO)
         self.run_bots()
+
+    # ------------------------------------------------------------ replay
+
+    def _frame(self, label: str, actor: int | None = None) -> None:
+        """Record the hand as it stands now. Cheap: no equity here."""
+        h = self.hand
+        seat = next(iter(self.trackers), None)
+        tracker = self.trackers.get(seat) if seat is not None else None
+        self.frames.append({
+            "label": label,
+            "actor": actor,
+            "street": h.street.name,
+            "board": [str(c) for c in h.board],
+            "pot": h.pot,
+            "to_act": h.to_act if not h.finished else None,
+            "seats": [{"stack": p.stack, "committed": p.committed,
+                       "folded": p.folded, "all_in": p.all_in}
+                      for p in h.players],
+            "_range": tracker.to_range() if tracker else None,
+            "confidence": tracker.confidence if tracker else 0.0,
+        })
+        self.replay_cache = None
+
+    def replay(self) -> dict:
+        """Every frame of the current hand, with hero's equity at each.
+
+        Equity is computed here rather than as the hand is played, so the
+        cost lands only when someone opens the replayer, and once per hand.
+        """
+        if self.replay_cache is not None:
+            return self.replay_cache
+        h = self.hand
+        hero = h.players[HERO]
+        out = []
+        for f in self.frames:
+            rng = f["_range"]
+            eq = None
+            if rng is not None:
+                live = rng.blocked_by(hero.hole + [c for c in h.board
+                                                   if str(c) in f["board"]])
+                if len(live):
+                    board = [c for c in h.board if str(c) in f["board"]]
+                    eq = equity_vs_range(hero.hole, live, board,
+                                         samples=4000, seed=17).equity
+            out.append({k: v for k, v in f.items() if not k.startswith("_")}
+                       | {"equity": eq})
+        self.replay_cache = {"hand_id": self.hand_id,
+                             "hero": [str(c) for c in hero.hole],
+                             "frames": out}
+        return self.replay_cache
+
+    def preview(self, amount: int) -> dict:
+        """How villain's range would answer a raise to `amount`, without acting."""
+        h = self.hand
+        if not h or h.finished or h.to_act != HERO:
+            raise HTTPException(400, "not your turn")
+        hero = h.players[HERO]
+        bounds = h.raise_bounds(hero)
+        if not bounds or not bounds[1] <= amount <= bounds[2]:
+            raise HTTPException(400, "size out of bounds")
+        seat = next(iter(self.trackers), None)
+        if seat is None:
+            raise HTTPException(400, "no opponent to ask")
+        rng = self.trackers[seat].to_range()
+        fold, continues = _response(h, hero, h.players[seat], self.bots[seat],
+                                    amount, rng)
+        eq_called = (equity_vs_range(hero.hole, continues, h.board,
+                                     samples=4000, seed=17).equity
+                     if len(continues) else None)
+        return {"amount": amount, "fold": fold, "continue": 1.0 - fold,
+                "equity_when_called": eq_called,
+                "pot_fraction": pot_fraction(h, hero, amount)}
 
     # ------------------------------------------------------------ readout
 
@@ -250,6 +363,7 @@ class Table:
                     "is_hero": i == HERO,
                     "persona": self.bots[i].persona.name if i != HERO else None,
                     "to_act": (not h.finished) and h.to_act == i,
+                    "hud": _hud(self.stats[i]) if self.stats else None,
                 }
                 for i, p in enumerate(h.players)
             ],
@@ -265,6 +379,7 @@ class Table:
             ],
             "events": self.events[-12:],
             "revealed": self.revealed,
+            "showdown": self.showdown if h.finished else None,
             "range": {
                 "text": f"inferred from {seen} action(s)",
                 "confidence": confidence,
@@ -374,6 +489,38 @@ def next_hand(table_id: str) -> dict:
             raise HTTPException(400, "finish the current hand first")
         t.deal()
         return t.snapshot()
+
+
+@router.get("/replay")
+def replay(table_id: str) -> dict:
+    t = _table(table_id)
+    with t.lock:
+        if t.hand is None:
+            raise HTTPException(400, "no hand dealt yet")
+        return t.replay()
+
+
+class PreviewRequest(BaseModel):
+    table_id: str
+    amount: int
+
+
+@router.post("/preview")
+def preview(req: PreviewRequest) -> dict:
+    t = _table(req.table_id)
+    with t.lock:
+        return t.preview(req.amount)
+
+
+def _hud(st: Stats) -> dict:
+    """The classic three: how often they play, raise first, and bet vs call."""
+    return {
+        "hands": st.hands,
+        "vpip": st.vpip_hands / st.hands if st.hands else None,
+        "pfr": st.pfr_hands / st.hands if st.hands else None,
+        "af": (st.postflop_bets / st.postflop_calls
+               if st.postflop_calls else None),
+    }
 
 
 @router.get("/log")

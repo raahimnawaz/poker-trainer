@@ -82,6 +82,40 @@ class Stats:
         return (self.net / big_blind) / self.hands * 100
 
 
+
+def tally(st: Stats, hand: Hand, seat: int, me: Player, action: Action,
+          seen_preflop: set[int], raised_preflop: set[int]) -> None:
+    """Count one action into a seat's stats. Call before `hand.act(action)`.
+
+    Shared by the simulator below and the live table in api/game.py, so a
+    persona's numbers mean the same thing in both. `seen_preflop` and
+    `raised_preflop` are per-hand sets owned by the caller.
+    """
+    if hand.street is Street.PREFLOP:
+        entered = action.type in (ActionType.CALL, ActionType.BET,
+                                  ActionType.RAISE)
+        if seat not in seen_preflop:
+            # first preflop decision: did entering cost anything?
+            owed = hand.current_bet - me.committed
+            if owed > 0:
+                st.vpip_chances += 1
+                if owed / (hand.pot + owed) <= STANDARD_PRICE + 1e-9:
+                    st.std_chances += 1
+                    st.std_hands += entered
+            if entered:
+                st.vpip_hands += 1
+            seen_preflop.add(seat)
+        if action.type is ActionType.RAISE and seat not in raised_preflop:
+            st.pfr_hands += 1
+            raised_preflop.add(seat)
+    else:
+        if action.type in (ActionType.BET, ActionType.RAISE):
+            st.postflop_bets += 1
+        elif action.type is ActionType.CALL:
+            st.postflop_calls += 1
+    if action.type is ActionType.FOLD:
+        st.folds += 1
+
 @dataclass
 class Session:
     """A cash-game session: stacks reset each hand, so stats are comparable."""
@@ -112,32 +146,8 @@ class Session:
             me = hand.players[seat]
             action = self.bots[seat].act(hand, me)
 
-            st = self.stats[seat]
-            if hand.street is Street.PREFLOP:
-                entered = action.type in (ActionType.CALL, ActionType.BET,
-                                          ActionType.RAISE)
-                if seat not in seen_preflop:
-                    # first preflop decision: did entering cost anything?
-                    owed = hand.current_bet - me.committed
-                    if owed > 0:
-                        st.vpip_chances += 1
-                        if owed / (hand.pot + owed) <= STANDARD_PRICE + 1e-9:
-                            st.std_chances += 1
-                            st.std_hands += entered
-                    if entered:
-                        st.vpip_hands += 1
-                if seat not in seen_preflop:
-                    seen_preflop.add(seat)
-                if action.type is ActionType.RAISE and seat not in raised_preflop:
-                    st.pfr_hands += 1
-                    raised_preflop.add(seat)
-            else:
-                if action.type in (ActionType.BET, ActionType.RAISE):
-                    st.postflop_bets += 1
-                elif action.type is ActionType.CALL:
-                    st.postflop_calls += 1
-            if action.type is ActionType.FOLD:
-                st.folds += 1
+            tally(self.stats[seat], hand, seat, me, action,
+                  seen_preflop, raised_preflop)
 
             hand.act(action)
             guard += 1
