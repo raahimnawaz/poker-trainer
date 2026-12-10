@@ -5,7 +5,7 @@ reasonable but whose measured VPIP is double its configured value would poison
 every downstream model trained against it, and nothing else in the suite would
 notice.
 """
-import sys, os, random
+import sys, os, random, zlib
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
@@ -129,9 +129,54 @@ def test_measured_vpip_tracks_the_configured_value(archetype):
     and narrow enough to catch the systematic inflation an earlier hard
     threshold produced (a 16% nit measured at 32%).
     """
-    rng = random.Random(hash(archetype) & 0xFFFF)
+    # crc32, not hash(): str hashes are randomised per process, which made
+    # this test draw different hands every run and fail now and then
+    rng = random.Random(zlib.crc32(archetype.encode()))
     ps = [ARCHETYPES[archetype]] + [ARCHETYPES["tag"]] * 2
     s = make_session(rng, ps).run(1500)
     want = ARCHETYPES[archetype].vpip
-    got = s.stats[0].entry_rate
+    got = s.stats[0].standard_entry_rate
+    assert s.stats[0].std_chances > 300, "too few standard-price spots to measure"
     assert abs(got - want) < 0.07, f"{archetype}: configured {want:.0%}, entered {got:.0%}"
+    # bigger raises can only tighten play, never loosen it
+    assert s.stats[0].entry_rate <= got + 0.02
+
+
+@pytest.mark.parametrize("archetype", ["nit", "tag", "lag", "station", "maniac"])
+def test_preflop_folds_rise_with_the_raise_size(archetype):
+    """Facing a bigger preflop raise, every persona folds at least as often.
+
+    The bots used to read only hand strength preflop, so a min-raise and a
+    shove drew the same response -- and quiz mode, which asks the bots how
+    they would answer each size, scored every preflop size on the same fold
+    equity.
+    """
+    from game.state import Action, ActionType
+    bot = RuleBot(ARCHETYPES[archetype], random.Random(1))
+    for hole in ("Ah Ad", "Kh Qh", "7c 7d", "Ts 9s", "Ah 5c", "Qd 6s", "7h 2c"):
+        prev = -1.0
+        for to in (4, 6, 9, 14, 25, 60, 200):
+            h = Hand([Player("A", 200), Player("B", 200)], button=0,
+                     rng=random.Random(2))
+            h.act(Action(ActionType.RAISE, to))         # button raises
+            me = h.players[1]
+            me.hole = cards(hole)
+            probs = bot.action_probabilities(h, me)
+            fold = sum(v for a, v in probs.items() if a.type is ActionType.FOLD)
+            assert fold >= prev - 1e-9, (
+                f"{archetype} {hole}: folds {fold:.0%} to a raise to {to}, "
+                f"less than {prev:.0%} to a smaller one")
+            prev = fold
+
+
+def test_aces_never_fold_to_a_shove():
+    from game.state import Action, ActionType
+    for archetype in ARCHETYPES:
+        bot = RuleBot(ARCHETYPES[archetype], random.Random(1))
+        h = Hand([Player("A", 200), Player("B", 200)], button=0, rng=random.Random(2))
+        h.act(Action(ActionType.RAISE, 200))
+        me = h.players[1]
+        me.hole = cards("Ah Ad")
+        probs = bot.action_probabilities(h, me)
+        fold = sum(v for a, v in probs.items() if a.type is ActionType.FOLD)
+        assert fold < 0.01, f"{archetype} folds aces to a shove {fold:.0%} of the time"

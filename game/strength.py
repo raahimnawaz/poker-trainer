@@ -48,6 +48,11 @@ def preflop_percentile(hole) -> float:
     return _preflop()["percentile"][hand_class(hole)]
 
 
+def preflop_vs_open(hole) -> float:
+    """Equity against a typical opening range (see build_preflop_vs_open.py)."""
+    return _preflop()["vs_open"][hand_class(hole)]
+
+
 def preflop_equity(hole) -> float:
     """Equity against a uniformly random hand."""
     return _preflop()["equity"][hand_class(hole)]

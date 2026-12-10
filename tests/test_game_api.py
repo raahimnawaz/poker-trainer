@@ -286,12 +286,3 @@ def test_a_size_outside_the_bounds_is_rejected():
                                            "type": b["type"], "amount": b["min"] - 1})
     assert r.status_code == 400
     assert "any" in r.json()["detail"]
-
-
-def test_preflop_sizing_carries_a_note():
-    s = _hero_can_raise()
-    assert s["street"] == "PREFLOP"
-    b = s["raise_bounds"]
-    last = client.post("/api/game/act", json={
-        "table_id": s["table_id"], "type": b["type"], "amount": b["min"]}).json()["last_score"]
-    assert last["size_note"]

@@ -18,7 +18,24 @@ from dataclasses import dataclass
 
 from .personas import Persona
 from .state import Action, ActionType, Hand, Player
-from .strength import effective_strength, strength_table
+from .strength import effective_strength, preflop_vs_open, strength_table
+
+
+#: The price of the usual preflop spot: completing the small blind, or
+#: defending the big blind heads-up against a min-raise, both cost a quarter
+#: of the pot after calling. VPIP and PFR are calibrated at this price, so the
+#: price gate below only ever tightens play above it.
+STANDARD_PRICE = 0.25
+
+
+def _margin(p: Persona) -> float:
+    """How far from the break-even price a persona will stray when facing a bet.
+
+    Negative for a station (continues getting a worse price than the hand can
+    pay for), positive for a nit. One knob for both streets: `fold_to_cbet` is
+    named for the postflop case but is the persona's general stickiness.
+    """
+    return 0.22 - 0.42 * (1.0 - p.fold_to_cbet)
 
 
 def _soft(strength: float, threshold: float, temperature: float = 0.05) -> float:
@@ -77,7 +94,8 @@ class RuleBot:
             by_type.setdefault(a.type, []).append(a)
 
         if not hand.board:
-            self._preflop(weights, by_type, p, strength, to_call)
+            self._preflop(weights, by_type, p, strength, to_call, price,
+                          preflop_vs_open(me.hole))
         else:
             self._postflop(weights, by_type, p, strength, price, to_call)
 
@@ -95,7 +113,7 @@ class RuleBot:
     # ------------------------------------------------------------ streets
 
     def _preflop(self, w, by_type, p: Persona, strength: float,
-                 to_call: int) -> None:
+                 to_call: int, price: float = 0.0, vs_open: float = 1.0) -> None:
         """`strength` is the hand's percentile among the 169 classes.
 
         Thresholds are soft rather than hard. A hard cutoff plus a separate
@@ -107,8 +125,25 @@ class RuleBot:
         """
         plays = _soft(strength, 1.0 - p.vpip)
         raises = _soft(strength, 1.0 - p.pfr)
+
+        # Facing more than the standard price, continue only with the equity
+        # to pay for it -- against a typical opening range, not a random hand,
+        # since it is the raiser's range the call has to beat. Without this
+        # the bots continued just as often against a shove as a min-raise, so
+        # preflop fold equity did not depend on bet size at all.
+        if to_call > 0 and price > STANDARD_PRICE:
+            gate = _soft(vs_open, price + _margin(p), temperature=0.03)
+            plays *= gate
+            raises *= gate
+
         calls = max(0.0, plays - raises)
         passes = 1.0 - plays
+        # Never fold aces or kings. The soft threshold leaves a tail below it
+        # even at the top -- a nit's 12% threshold still folded aces 8% of the
+        # time -- which is the preflop twin of postflop's never-fold-the-nuts.
+        if strength >= 0.99:
+            calls += passes
+            passes = 0.0
 
         self._add_aggression(w, by_type, p, strength, weight=raises)
         self._add(w, by_type, ActionType.CALL, calls)
@@ -129,8 +164,7 @@ class RuleBot:
             # concluded that jamming 398 into a pot of 4 was the best play.
             # `margin` is how far from the break-even price a persona is willing
             # to stray: negative for a station, positive for a nit.
-            margin = 0.22 - 0.42 * (1.0 - p.fold_to_cbet)
-            keep_going = _soft(strength, price + margin, temperature=0.12)
+            keep_going = _soft(strength, price + _margin(p), temperature=0.12)
 
             if strength > 0.80:
                 self._add_aggression(w, by_type, p, strength,

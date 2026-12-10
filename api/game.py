@@ -159,13 +159,6 @@ class Table:
                      "pot_fraction": o.pot_fraction}
                     for o in sorted(sc.options, key=lambda o: -o.ev)
                 ],
-                # The bots' preflop policy reads hand strength and nothing
-                # about price, so preflop fold equity is the same for a
-                # min-raise and a shove. Sizes still get valued, but say so.
-                "size_note": (
-                    "Preflop, these bots fold the same share to any raise size, "
-                    "so the sizes here differ only in pot and risk, not in "
-                    "fold equity." if h.street is Street.PREFLOP else None),
             }
 
         self.events.append(f"{h.street.name.lower()}: you {action}")

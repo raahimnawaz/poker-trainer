@@ -347,12 +347,6 @@ function ScoreTable({ score }: { score: LastScore }) {
           ))}
         </tbody>
       </table>
-      {score.size_note && (
-        <p style={{ fontSize: "var(--t-11)", color: "var(--text-secondary)",
-                    borderLeft: "2px solid var(--gold-dim)", paddingLeft: "var(--s-2)" }}>
-          {score.size_note}
-        </p>
-      )}
       <p className="muted" style={{ fontSize: "var(--t-11)", marginBottom: 0 }}>
         Fold frequencies come from the opponent's own policy against the range
         they have shown, not from a slider.

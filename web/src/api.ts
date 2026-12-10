@@ -163,8 +163,6 @@ export interface LastScore {
   verdict: "optimal" | "close" | "mistake";
   equity: number;
   options: ScoredOption[];
-  /** Set when the sizes in `options` should not be compared on fold equity. */
-  size_note: string | null;
 }
 
 /** The dashboard bands, computed against the *inferred* range. */

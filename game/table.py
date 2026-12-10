@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from .bots import RuleBot
+from .bots import STANDARD_PRICE, RuleBot
 from .personas import Persona
 from .state import Action, ActionType, Hand, Player, Street
 
@@ -29,6 +29,8 @@ class Stats:
     hands: int = 0
     vpip_hands: int = 0          # voluntarily put money in preflop
     vpip_chances: int = 0        # hands where entering actually cost something
+    std_hands: int = 0           # entered, when the first decision was at a standard price
+    std_chances: int = 0         # first decisions that cost something, at a standard price
     pfr_hands: int = 0           # raised preflop
     postflop_bets: int = 0
     postflop_calls: int = 0
@@ -53,6 +55,17 @@ class Stats:
         number that should track the persona parameter.
         """
         return self.vpip_hands / self.vpip_chances if self.vpip_chances else 0.0
+
+    @property
+    def standard_entry_rate(self) -> float:
+        """Entry rate counting only spots at or below the standard price.
+
+        The persona's `vpip` is calibrated at the standard price. Facing a
+        bigger raise or a shove the bots tighten up, as they should, so the
+        overall `entry_rate` sits below the parameter by an amount that depends
+        on how hard the table raises. This is the number that should match it.
+        """
+        return self.std_hands / self.std_chances if self.std_chances else 0.0
 
     @property
     def pfr(self) -> float:
@@ -101,13 +114,18 @@ class Session:
 
             st = self.stats[seat]
             if hand.street is Street.PREFLOP:
+                entered = action.type in (ActionType.CALL, ActionType.BET,
+                                          ActionType.RAISE)
                 if seat not in seen_preflop:
                     # first preflop decision: did entering cost anything?
-                    if hand.current_bet > me.committed:
+                    owed = hand.current_bet - me.committed
+                    if owed > 0:
                         st.vpip_chances += 1
-                if action.type in (ActionType.CALL, ActionType.BET,
-                                   ActionType.RAISE) and seat not in seen_preflop:
-                    st.vpip_hands += 1
+                        if owed / (hand.pot + owed) <= STANDARD_PRICE + 1e-9:
+                            st.std_chances += 1
+                            st.std_hands += entered
+                    if entered:
+                        st.vpip_hands += 1
                 if seat not in seen_preflop:
                     seen_preflop.add(seat)
                 if action.type is ActionType.RAISE and seat not in raised_preflop:

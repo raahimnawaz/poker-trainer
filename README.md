@@ -92,9 +92,13 @@ a menu (min, ⅓, ½, ¾, pot, 1.5× pot, all-in) plus whatever size you picked,
 a free size is graded against the best size rather than waved through. Fold
 equity for each size asks villain's policy with your raise already in the pot;
 leaving it out (as the scorer did until 2026-12-09) overstated fold equity, on
-30 postflop spots from 83% to 41% for an all-in. One known limit: the bots'
-preflop policy ignores price, so preflop sizes differ only in pot and risk, and
-the quiz says so when it scores one.
+30 postflop spots from 83% to 41% for an all-in. Preflop, the bots now read
+price too: above the standard price (a quarter of the pot, what completing the
+small blind costs) they continue only with the equity to pay for the call
+against a typical opening range (`vs_open`, built by
+`scripts/build_preflop_vs_open.py`), so a shove folds out more than a
+min-raise. A persona's `vpip` is therefore its entry rate at the standard
+price; overall entry sits lower by however hard the table raises.
 
 **Personas are vectors, not categories.** Named archetypes are regions of a
 continuous parameter space, and each bot samples its own point. A model trained
