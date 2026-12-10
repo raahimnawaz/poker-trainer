@@ -57,6 +57,19 @@ export function Backdrop() {
           <stop offset="100%" stopColor="transparent" />
         </radialGradient>
 
+        {/* Gloss: a broad diagonal sheen across the black, as on lacquer.
+            Brightest in a narrow band, so it reads as a reflection rather
+            than as the ground getting lighter. */}
+        <linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="rgb(255 255 255 / 0)" />
+          <stop offset="30%" stopColor="rgb(255 255 255 / 0.018)" />
+          <stop offset="38%" stopColor="rgb(255 255 255 / 0.055)" />
+          <stop offset="44%" stopColor="rgb(255 255 255 / 0.012)" />
+          <stop offset="70%" stopColor="rgb(255 255 255 / 0)" />
+          <stop offset="78%" stopColor="rgb(255 255 255 / 0.025)" />
+          <stop offset="84%" stopColor="rgb(255 255 255 / 0)" />
+        </linearGradient>
+
         {/* A second, much weaker fill from below right, so the lower panels are
             not floating on dead black. */}
         <radialGradient id="fill-light" cx="82%" cy="96%" r="60%">
@@ -69,6 +82,7 @@ export function Backdrop() {
       <rect width="100%" height="100%" fill="url(#suit-monogram)" />
       <rect width="100%" height="100%" fill="url(#fill-light)" />
       <rect width="100%" height="100%" fill="url(#key-light)" />
+      <rect width="100%" height="100%" fill="url(#gloss)" />
     </svg>
   );
 }

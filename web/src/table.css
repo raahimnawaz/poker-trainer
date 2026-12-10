@@ -4,41 +4,123 @@
  * a dark surface, not casino green, and the rail is a gold hairline because
  * gold is chrome. */
 
-/* ---------------------------------------------------------------- cards */
+/* ---------------------------------------------------------------- cards
+ *
+ * Faces are a traditional two-colour deck: ivory stock, a thin gold edge,
+ * black spades and clubs, red hearts and diamonds. Backs follow the deck
+ * chosen in the header (html[data-deck]): bright red or glossy black, both
+ * gold-trimmed. */
+
+:root {
+  --card-stock:  #f7f3ea;
+  --card-stock-2:#e9e2d2;
+  --card-black:  #15161a;
+  --card-red:    #c8102e;
+  --card-trim:   #c9a646;
+  --back-1: #c8102e;   /* red deck */
+  --back-2: #7c0a1c;
+}
+:root[data-face="black"] {
+  /* glossy black stock: "black" suits turn ivory so they still read */
+  --card-stock:  #1c1d22;
+  --card-stock-2:#060607;
+  --card-black:  #f1ecdf;
+  --card-red:    #ff3347;
+}
+:root[data-face="black"] .pcard-face {
+  background:
+    radial-gradient(130% 55% at 25% 0%, rgb(255 255 255 / 0.16), transparent 52%),
+    linear-gradient(160deg, var(--card-stock), var(--card-stock-2));
+}
+:root[data-deck="black"] {
+  --back-1: #2a2c33;
+  --back-2: #050506;
+}
 
 .pcard {
   position: relative;
   display: inline-block;
   flex: none;
-  border-radius: 5px;
-  background: linear-gradient(170deg, #252a32, var(--bg-raised) 60%);
-  border: 1px solid var(--line-strong);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 4px 10px -4px rgb(0 0 0 / 0.7);
-  font-family: var(--mono);
-  font-weight: 650;
+  border-radius: 7px;
+  font-family: var(--font-cards, var(--font));
+  font-weight: 700;
   line-height: 1;
+  box-shadow:
+    0 0 0 1px var(--card-trim),
+    0 6px 14px -6px rgb(0 0 0 / 0.8),
+    0 2px 3px rgb(0 0 0 / 0.4);
 }
-.pcard-rank { position: absolute; top: 4px; left: 5px; text-align: center; }
-.pcard-pip { position: absolute; right: 5px; bottom: 3px; opacity: 0.9; }
+.pcard-face {
+  background: linear-gradient(160deg, var(--card-stock) 0%, var(--card-stock) 55%, var(--card-stock-2) 100%);
+  /* an inner hairline of gold, inset from the edge like a printed border */
+  outline: 1px solid color-mix(in srgb, var(--card-trim) 55%, transparent);
+  outline-offset: -4px;
+}
+.pcard-face.red   { color: var(--card-red); }
+.pcard-face.black { color: var(--card-black); }
+.pcard-rank { position: absolute; top: 6px; left: 7px; text-align: center; letter-spacing: -0.03em; }
+.pcard-rank-suit { display: block; font-size: 0.72em; margin-top: 1px; }
+.pcard-pip { position: absolute; right: 7px; bottom: 5px; }
 
 .pcard-back {
   background:
-    repeating-linear-gradient(45deg, transparent 0 4px, rgb(212 175 55 / 0.10) 4px 5px),
-    repeating-linear-gradient(-45deg, transparent 0 4px, rgb(212 175 55 / 0.10) 4px 5px),
-    var(--bg-raised);
-  border-color: var(--gold-dim);
+    radial-gradient(120% 60% at 30% 0%, rgb(255 255 255 / 0.22), transparent 55%),
+    linear-gradient(155deg, var(--back-1), var(--back-2));
+  padding: 4px;
+}
+.pcard-back-inlay {
+  display: block;
+  width: 100%; height: 100%;
+  border-radius: 4px;
+  border: 1px solid var(--card-trim);
+  background:
+    repeating-linear-gradient(45deg, transparent 0 5px, rgb(201 166 70 / 0.22) 5px 6px),
+    repeating-linear-gradient(-45deg, transparent 0 5px, rgb(201 166 70 / 0.22) 5px 6px);
 }
 
 .pcard-slot {
   display: inline-block;
   flex: none;
-  border-radius: 5px;
+  border-radius: 7px;
   border: 1px dashed var(--line);
 }
 
+/* ---------------------------------------------------------------- motion
+ *
+ * Short and quiet: a card slides down into place, a revealed hand turns over,
+ * a bet pops onto the felt, the pot ticks when it changes. All of it is
+ * switched off by the reduced-motion rule in tokens.css. */
+
+@keyframes deal {
+  from { opacity: 0; transform: translateY(-14px) scale(0.92); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes flip {
+  from { opacity: 0.2; transform: perspective(500px) rotateY(90deg); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes pop {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.6); }
+  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes tick {
+  0%   { color: var(--text-primary); }
+  100% { color: var(--gold-bright); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.enter-deal { animation: deal 320ms var(--ease) both; }
+.enter-flip { animation: flip 360ms var(--ease) both; }
+.pot-tick   { animation: tick 600ms var(--ease); }
+.felt-event { animation: rise 260ms var(--ease) both; }
+.action-bar > * { animation: rise 220ms var(--ease) both; }
+
 /* ---------------------------------------------------------------- felt */
 
-.felt-wrap { padding: 64px 72px 92px; }
+.felt-wrap { padding: 76px 72px 112px; }
 
 .felt {
   position: relative;
@@ -80,6 +162,7 @@
 .felt-bet {
   position: absolute;
   transform: translate(-50%, -50%);
+  animation: pop 240ms var(--ease) both;
   display: inline-flex; align-items: center; gap: 5px;
   font-size: var(--t-12);
   padding: 2px 8px 2px 4px;
@@ -117,8 +200,8 @@
 .seat-hero { transform: translate(-50%, -34%); }
 .seat-folded { opacity: 0.42; }
 
-.seat-cards { display: flex; gap: 3px; min-height: 42px; }
-.seat-hero .seat-cards { gap: 6px; min-height: 82px; }
+.seat-cards { display: flex; gap: 4px; min-height: 56px; }
+.seat-hero .seat-cards { gap: 8px; min-height: 104px; }
 
 .seat-plate {
   min-width: 112px;
@@ -132,6 +215,7 @@
 .seat-stack { font-size: var(--t-12); color: var(--text-secondary); }
 .seat-stack .num { font-family: var(--mono); color: var(--text-primary); }
 
+.seat-plate { transition: border-color 220ms var(--ease), box-shadow 220ms var(--ease); }
 .seat-acting .seat-plate {
   border-color: var(--gold);
   box-shadow:
@@ -264,11 +348,33 @@
   .felt-wrap { padding: 56px 8px 96px; }
   .felt { aspect-ratio: 1.05 / 1; border-width: 8px; }
   .felt-board { gap: 3px; }
-  .felt-board .pcard, .felt-board .pcard-slot { width: 36px !important; height: 51px !important; }
-  .felt-board .pcard-pip { font-size: 16px !important; }
-  .felt-board .pcard-rank { font-size: 14px !important; }
+  .felt-board .pcard, .felt-board .pcard-slot { width: 44px !important; height: 62px !important; }
+  .felt-board .pcard-pip { font-size: 20px !important; }
+  .felt-board .pcard-rank { font-size: 16px !important; }
   .seat-plate { min-width: 84px; padding: 4px 8px; }
   .action-bar .act { min-width: 0; flex: 1; }
   .sizer { width: 100%; }
   .sizer input[type="range"] { flex: 1; width: auto; }
+}
+
+/* ---------------------------------------------------------------- look bar */
+
+.look-bar {
+  display: flex; justify-content: flex-end; flex-wrap: wrap;
+  gap: var(--s-4); margin: calc(-1 * var(--s-2)) 0 var(--s-3);
+}
+.look-group { display: inline-flex; align-items: center; gap: var(--s-2); }
+.seg { display: inline-flex; }
+.seg button {
+  font-size: var(--t-11); padding: 2px 9px; border-radius: 0;
+  color: var(--text-secondary);
+}
+.seg button:first-child { border-radius: var(--r-ctrl) 0 0 var(--r-ctrl); }
+.seg button:last-child  { border-radius: 0 var(--r-ctrl) var(--r-ctrl) 0; margin-left: -1px; }
+.seg button.on { border-color: var(--gold); color: var(--gold-bright); position: relative; }
+.look-bar select {
+  font: inherit; font-size: var(--t-12);
+  color: var(--text-primary); background: var(--bg-raised);
+  border: 1px solid var(--line); border-radius: var(--r-ctrl);
+  padding: 2px 6px;
 }

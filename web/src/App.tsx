@@ -7,6 +7,7 @@ import { Band3Decision } from "./components/Band3Decision";
 import { Band4Runouts } from "./components/Band4Runouts";
 import { Styleguide } from "./Styleguide";
 import { Table } from "./components/Table";
+import { LookBar } from "./components/LookBar";
 
 const PRESETS: { name: string; req: Partial<AnalyzeRequest> }[] = [
   { name: "ace-high vs strong", req: { hero: "As Kd", board: "Qh 7s 2c", range: "22+,ATs+,KQs,AQo+,KQo", pot: 150, to_call: 50 } },
@@ -88,6 +89,8 @@ export default function App() {
           <button onClick={() => setShowGuide(true)}>styleguide</button>
         </span>
       </header>
+
+      <LookBar />
 
       {mode === "play" && <Table />}
 

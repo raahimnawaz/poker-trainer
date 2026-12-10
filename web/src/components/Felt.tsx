@@ -31,20 +31,21 @@ export function Felt({ state }: { state: TableState }) {
           <div className="felt-board">
             {Array.from({ length: 5 }, (_, i) =>
               state.board[i]
-                ? <PlayingCard key={state.board[i]} card={state.board[i]} size="md" />
+                ? <PlayingCard key={state.board[i]} card={state.board[i]} size="md"
+                               order={i < 3 ? i : 0} />
                 : <CardSlot key={`slot-${i}`} size="md" />
             )}
           </div>
           <div className="felt-pot">
             <span className="muted">pot</span>{" "}
-            <span className="figure">{state.pot}</span>
+            <span key={state.pot} className="figure pot-tick">{state.pot}</span>
           </div>
           {lastEvent && <div className="felt-event muted">{lastEvent}</div>}
         </div>
 
         {/* chips each player has put in on this street */}
         {state.seats.map((s, i) => s.committed > 0 && (
-          <div key={`bet-${s.name}`} className="felt-bet" style={at(i, 30, 27)}>
+          <div key={`bet-${s.name}-${s.committed}`} className="felt-bet" style={at(i, 30, 27)}>
             <span className="chip-dot" />
             <span className="num">{s.committed}</span>
           </div>
@@ -56,19 +57,20 @@ export function Felt({ state }: { state: TableState }) {
         {state.seats.map((s, i) => (
           <SeatPod key={s.name} seat={s} style={at(i, 48, 46)}
                    cards={s.is_hero ? state.hero : state.revealed[s.name]}
-                   showdown={showdown} finished={state.finished} />
+                   showdown={showdown} finished={state.finished} handId={state.hand_id} />
         ))}
       </div>
     </div>
   );
 }
 
-function SeatPod({ seat, style, cards, showdown, finished }: {
+function SeatPod({ seat, style, cards, showdown, finished, handId }: {
   seat: Seat;
   style: React.CSSProperties;
   cards?: string[];
   showdown: boolean;
   finished: boolean;
+  handId: number;
 }) {
   const hidden = !seat.is_hero && !cards;
   return (
@@ -83,9 +85,13 @@ function SeatPod({ seat, style, cards, showdown, finished }: {
     >
       <div className="seat-cards">
         {seat.folded && !showdown ? null
-          : hidden ? (finished ? null : <><CardBack size="sm" /><CardBack size="sm" /></>)
-          : cards?.map((c) => (
-            <PlayingCard key={c} card={c} size={seat.is_hero ? "lg" : "sm"} />
+          : hidden ? (finished ? null : <>
+              <CardBack key={`${handId}-0`} size="sm" />
+              <CardBack key={`${handId}-1`} size="sm" order={1} />
+            </>)
+          : cards?.map((c, i) => (
+            <PlayingCard key={c} card={c} size={seat.is_hero ? "lg" : "sm"} order={i}
+                         entrance={seat.is_hero ? "deal" : "flip"} />
           ))}
       </div>
       <div className="seat-plate glass">
