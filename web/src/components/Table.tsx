@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   act, fetchLog, newTable, nextHand, pct0,
-  PERSONAS, type LastScore, type SessionLog, type TableState,
+  PERSONAS, type LegalAction, type SessionLog, type TableState,
 } from "../api";
-import { CardRow } from "./CardChip";
-import { InferredRange } from "./InferredRange";
+import { Felt } from "./Felt";
+import { Dashboard } from "./Dashboard";
+import { need, useDrawer, verdictColour } from "./dashboard-state";
 
 /**
- * The table.
+ * Play mode: the felt, the action bar, and the dashboard in a drawer.
  *
- * The dashboard beside it is not a separate tool: villain's range is inferred
- * from their own play, so the grid narrows as they act. That is why there is
- * no range input here -- there is nothing to type.
+ * The dashboard is not a separate tool: villain's range is inferred from
+ * their own play, so its numbers move as they act. It slides over the side
+ * of the page so the table stays in view while you check it.
  */
 export function Table() {
   const [state, setState] = useState<TableState | null>(null);
@@ -20,6 +21,7 @@ export function Table() {
   const [error, setError] = useState<string | null>(null);
   const [quiz, setQuiz] = useState(true);
   const [seats, setSeats] = useState<string[]>(["lag"]);
+  const [drawer, setDrawer] = useDrawer();
 
   const guard = useCallback(async (fn: () => Promise<TableState>) => {
     setBusy(true);
@@ -37,10 +39,19 @@ export function Table() {
 
   useEffect(() => { start(); /* eslint-disable-next-line */ }, []);
 
+  // The session charts read the decision log. Refetch only when a new
+  // decision has been scored, not on every state change.
+  const tableId = state?.table_id;
+  const decisions = state?.session.decisions ?? 0;
+  useEffect(() => {
+    if (!tableId) return;
+    let live = true;
+    fetchLog(tableId).then((l) => { if (live) setLog(l); }).catch(() => {});
+    return () => { live = false; };
+  }, [tableId, decisions]);
+
   // No polling loop here on purpose. The API runs every bot before it
   // responds, so a reply is always either hero's turn or a finished hand.
-  // A poll guarded on `busy` would also spin forever if that invariant ever
-  // broke, since re-running it flips `busy` and retriggers the effect.
 
   if (!state) {
     return <div className="panel" style={{ padding: "var(--s-6)" }}>
@@ -48,13 +59,17 @@ export function Table() {
     </div>;
   }
 
-  const showdown = Object.keys(state.revealed).length > 0;
+  const hero = state.seats.find((s) => s.is_hero);
+  const heroMax = hero ? hero.stack + hero.committed : 0;
+  const eq = state.analysis?.equity.value ?? null;
+  const req = need(state);
+  const last = state.last_score;
 
   return (
     <div style={{ display: "grid", gap: "var(--s-3)" }}>
       {/* ---- setup ---- */}
-      <section className="panel" style={{ padding: "var(--s-3) var(--s-4)" }}>
-        <div style={{ display: "flex", gap: "var(--s-4)", alignItems: "center", flexWrap: "wrap" }}>
+      <section className="panel" style={{ padding: "var(--s-2) var(--s-4)" }}>
+        <div style={{ display: "flex", gap: "var(--s-3)", alignItems: "center", flexWrap: "wrap" }}>
           <span className="band-label">opponents</span>
           {PERSONAS.map((p) => {
             const on = seats.includes(p);
@@ -77,9 +92,9 @@ export function Table() {
                  className="secondary">
             <input type="checkbox" checked={quiz}
                    onChange={(e) => setQuiz(e.target.checked)} />
-            quiz mode — score every decision
+            quiz mode
           </label>
-          <button onClick={start} style={{ marginLeft: "auto" }}>new session</button>
+          <button onClick={start} style={{ marginLeft: "auto", fontSize: "var(--t-12)" }}>new session</button>
         </div>
       </section>
 
@@ -89,196 +104,61 @@ export function Table() {
         </div>
       )}
 
-      {/* ---- the felt ---- */}
-      <section className="panel" style={{ padding: "var(--s-4)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-          <span className="band-label">
-            hand {state.hand_id} &middot; {state.street.toLowerCase()}
+      <Felt state={state} />
+
+      {/* ---- action ---- */}
+      <section className="panel action-bar">
+        {state.finished ? (
+          <>
+            <button className="act act-primary" onClick={() => guard(() => nextHand(state.table_id))}
+                    disabled={busy} autoFocus>
+              next hand
+            </button>
+            <span className="muted" style={{ fontSize: "var(--t-12)" }}>
+              {Object.keys(state.revealed).length ? "showdown" : "hand over"}
+            </span>
+          </>
+        ) : state.your_turn ? (
+          state.legal.map((a) => (
+            <button key={a.label} disabled={busy}
+                    onClick={() => guard(() => act(state.table_id, a))}
+                    className={`act glass-interactive ${a.type === "fold" ? "act-fold" : ""}
+                                ${a.type === "bet" || a.type === "raise" ? "act-primary" : ""}`}>
+              {actionLabel(a, heroMax, Math.min(state.to_call, hero?.stack ?? 0))}
+            </button>
+          ))
+        ) : (
+          <span className="muted" style={{ fontSize: "var(--t-12)" }}>waiting on the table…</span>
+        )}
+
+        {last && (
+          <span className="verdict" title={`you ${last.chosen}, best ${last.best}`}>
+            <span className="verdict-mark" style={{ background: verdictColour(last.verdict) }} />
+            <span>{last.verdict}</span>
+            {last.ev_gap > 0 && <span className="muted num">−{last.ev_gap.toFixed(1)}</span>}
           </span>
+        )}
+
+        <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "var(--s-3)" }}>
           <span className="muted num" style={{ fontSize: "var(--t-12)" }}>
-            pot <span className="tile-value" style={{ fontSize: "var(--t-14)" }}>{state.pot}</span>
-            {state.to_call > 0 && <> &middot; to call <span className="tile-value" style={{ fontSize: "var(--t-14)" }}>{state.to_call}</span></>}
+            {eq !== null && <>equity <span style={{ color: "var(--text-primary)" }}>{pct0(eq)}</span></>}
+            {req !== null && <>{eq !== null && " · "}need <span style={{ color: "var(--text-primary)" }}>{pct0(req)}</span></>}
           </span>
-        </div>
-
-        <div style={{ display: "flex", gap: "var(--s-6)", marginTop: "var(--s-3)", flexWrap: "wrap" }}>
-          <div>
-            <div className="band-label">board</div>
-            <div style={{ marginTop: 4, minHeight: 34 }}>
-              <CardRow cards={state.board} size="lg" empty="preflop" />
-            </div>
-            <div className="band-label" style={{ marginTop: "var(--s-3)" }}>your hand</div>
-            <div style={{ marginTop: 4 }}><CardRow cards={state.hero} size="lg" /></div>
-          </div>
-
-          <div style={{ flex: 1, minWidth: 220 }}>
-            {state.seats.map((s) => (
-              <div key={s.name} style={{
-                display: "flex", alignItems: "center", gap: "var(--s-2)",
-                padding: "3px 0", fontSize: "var(--t-12)",
-                opacity: s.folded ? 0.4 : 1,
-              }}>
-                <span style={{
-                  width: 6, height: 6, borderRadius: 3,
-                  background: s.to_act ? "var(--gold)" : "transparent",
-                }} />
-                <span style={{ width: 90, color: s.is_hero ? "var(--gold-bright)" : "var(--text-primary)" }}>
-                  {s.name}
-                </span>
-                <span className="num secondary" style={{ width: 46, textAlign: "right" }}>{s.stack}</span>
-                {s.committed > 0 && <span className="num muted">+{s.committed}</span>}
-                {s.folded && <span className="muted">folded</span>}
-                {s.all_in && <span className="muted">all in</span>}
-                {showdown && state.revealed[s.name] && (
-                  <CardRow cards={state.revealed[s.name]} size="sm" />
-                )}
-              </div>
-            ))}
-          </div>
-
-          <div style={{ minWidth: 190 }}>
-            <div className="band-label">this hand</div>
-            {state.events.length === 0 && <div className="muted" style={{ fontSize: "var(--t-12)" }}>no action yet</div>}
-            {state.events.map((e, i) => (
-              <div key={i} className="secondary" style={{ fontSize: "var(--t-11)" }}>{e}</div>
-            ))}
-          </div>
-        </div>
-
-        {/* ---- action ---- */}
-        <div style={{
-          display: "flex", gap: "var(--s-2)", marginTop: "var(--s-4)",
-          paddingTop: "var(--s-3)", borderTop: "1px solid var(--line-subtle)",
-          flexWrap: "wrap", alignItems: "center",
-        }}>
-          {state.finished ? (
-            <>
-              <button onClick={() => guard(() => nextHand(state.table_id))}
-                      style={{ borderColor: "var(--gold)", color: "var(--gold-bright)" }}>
-                next hand
-              </button>
-              <span className="muted" style={{ fontSize: "var(--t-12)" }}>
-                {showdown ? "showdown" : "hand over"}
-              </span>
-            </>
-          ) : state.your_turn ? (
-            state.legal.map((a) => (
-              <button key={a.label} disabled={busy}
-                      onClick={() => guard(() => act(state.table_id, a))}
-                      className="glass-interactive"
-                      style={{ minWidth: 92, padding: "var(--s-2) var(--s-3)" }}>
-                {a.label}
-              </button>
-            ))
-          ) : (
-            <span className="muted" style={{ fontSize: "var(--t-12)" }}>waiting on the table…</span>
-          )}
-
-          <span style={{ marginLeft: "auto", fontSize: "var(--t-11)" }} className="muted num">
-            {state.session.decisions} decisions &middot; {state.session.chips_lost} chips given up
-          </span>
-        </div>
-      </section>
-
-      {state.last_score && <ScoreCard score={state.last_score} />}
-
-      {state.analysis && <InferredRange analysis={state.analysis} />}
-
-      <section className="panel" style={{ padding: "var(--s-3) var(--s-4)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--s-3)" }}>
-          <span className="band-label">session</span>
-          <button onClick={async () => setLog(await fetchLog(state.table_id))}
-                  style={{ fontSize: "var(--t-11)" }}>
-            where am I losing?
+          <button onClick={() => setDrawer((o) => !o)}
+                  style={{ borderColor: drawer ? "var(--gold)" : "var(--line)" }}>
+            dashboard <span className="kbd" style={{ marginLeft: 4 }}>D</span>
           </button>
-        </div>
-        {log && <Leaks log={log} />}
+        </span>
       </section>
+
+      <Dashboard state={state} log={log} open={drawer} onClose={() => setDrawer(false)} />
     </div>
   );
 }
 
-/** Quiz feedback: what each option was worth, and what this one cost. */
-function ScoreCard({ score }: { score: LastScore }) {
-  const tone = score.verdict === "optimal" ? "var(--pos)"
-    : score.verdict === "mistake" ? "var(--neg)" : "var(--text-primary)";
-  return (
-    <section className="panel" style={{ padding: "var(--s-4)" }}>
-      <div style={{ display: "flex", alignItems: "baseline", gap: "var(--s-3)", flexWrap: "wrap" }}>
-        <span className="band-label">your last decision</span>
-        <span className="num" style={{ fontSize: "var(--t-16)", fontWeight: 700, color: tone }}>
-          {score.verdict.toUpperCase()}
-        </span>
-        <span className="secondary" style={{ fontSize: "var(--t-12)" }}>
-          you {score.chosen}
-          {score.ev_gap > 0 && <> — best was <span className="num">{score.best}</span>,
-            costing <span className="num">{score.ev_gap.toFixed(2)}</span> chips</>}
-        </span>
-      </div>
-
-      <table className="num" style={{ marginTop: "var(--s-3)", borderCollapse: "collapse", fontSize: "var(--t-12)" }}>
-        <thead>
-          <tr className="muted" style={{ textAlign: "left" }}>
-            <th style={{ padding: "2px 20px 4px 0", fontWeight: 500 }}>option</th>
-            <th style={{ padding: "2px 20px 4px 0", fontWeight: 500 }}>EV</th>
-            <th style={{ padding: "2px 20px 4px 0", fontWeight: 500 }}>they fold</th>
-            <th style={{ padding: "2px 0 4px 0", fontWeight: 500 }}>your equity if called</th>
-          </tr>
-        </thead>
-        <tbody>
-          {score.options.map((o) => (
-            <tr key={o.action} style={{
-              color: o.action === score.chosen ? "var(--gold-bright)" : "var(--text-primary)",
-            }}>
-              <td style={{ padding: "2px 20px 2px 0" }}>{o.action}</td>
-              <td style={{ padding: "2px 20px 2px 0" }}>
-                {o.ev >= 0 ? "+" : ""}{o.ev.toFixed(2)}
-              </td>
-              <td className="secondary" style={{ padding: "2px 20px 2px 0" }}>
-                {o.fold_equity === null ? "—" : pct0(o.fold_equity)}
-              </td>
-              <td className="secondary" style={{ padding: "2px 0" }}>
-                {o.equity_when_called === null ? "—" : pct0(o.equity_when_called)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="muted" style={{ fontSize: "var(--t-11)", marginBottom: 0 }}>
-        Fold frequencies are computed from the opponent's own policy against the
-        range they have shown, not guessed from a slider.
-      </p>
-    </section>
-  );
-}
-
-function Leaks({ log }: { log: SessionLog }) {
-  const rows = Object.entries(log.by_street);
-  const worst = log.worst.slice(0, 4);
-  return (
-    <div style={{ display: "flex", gap: "var(--s-6)", marginTop: "var(--s-3)", flexWrap: "wrap" }}>
-      <div style={{ minWidth: 200 }}>
-        <div className="band-label">chips given up by street</div>
-        {rows.map(([street, lost]) => (
-          <div key={street} style={{ display: "flex", gap: "var(--s-2)", fontSize: "var(--t-12)" }}>
-            <span className="secondary" style={{ width: 66 }}>{street}</span>
-            <span className="num">{lost.toFixed(1)}</span>
-          </div>
-        ))}
-        {rows.length === 0 && <div className="muted" style={{ fontSize: "var(--t-12)" }}>nothing logged yet</div>}
-      </div>
-      <div style={{ flex: 1, minWidth: 260 }}>
-        <div className="band-label">worst decisions</div>
-        {worst.map((d, i) => (
-          <div key={i} className="secondary" style={{ fontSize: "var(--t-12)" }}>
-            <span className="num">{d.hole.join(" ")}</span>
-            <span className="muted"> on {d.board.join(" ") || "preflop"} — you {d.chosen}, </span>
-            <span className="num">{d.ev_gap.toFixed(1)}</span>
-            <span className="muted"> chips</span>
-          </div>
-        ))}
-        {worst.length === 0 && <div className="muted" style={{ fontSize: "var(--t-12)" }}>nothing logged yet</div>}
-      </div>
-    </div>
-  );
+/** A call's `amount` is the street total after calling; show what it costs. */
+function actionLabel(a: LegalAction, heroMax: number, owed: number): string {
+  if ((a.type === "bet" || a.type === "raise") && a.amount === heroMax) return `all in ${a.amount}`;
+  if (a.type === "call") return `call ${owed}`;
+  return a.label;
 }

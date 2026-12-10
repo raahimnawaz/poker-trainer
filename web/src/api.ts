@@ -188,6 +188,9 @@ export interface TableState {
   board: string[];
   pot: number;
   to_call: number;
+  /** Index into `seats` of the dealer button. */
+  button: number;
+  blinds: [number, number];
   seats: Seat[];
   legal: LegalAction[];
   events: string[];

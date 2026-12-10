@@ -11,6 +11,7 @@ import "@fontsource-variable/inter";
 
 import "./tokens.css";
 import "./glass.css";
+import "./table.css";
 import App from "./App";
 import { Backdrop } from "./components/Backdrop";
 import { GlassFilter } from "./components/GlassFilter";

@@ -61,6 +61,20 @@ def test_new_table_deals_a_hand():
     assert s["seats"][1]["persona"] == "lag"
 
 
+def test_button_moves_each_hand():
+    s = _new()
+    assert s["blinds"] == [1, 2]
+    first = s["button"]
+    while not s["finished"]:
+        s = client.post("/api/game/act", json={
+            "table_id": s["table_id"], "type": "fold", "amount": 0,
+        }).json() if any(a["type"] == "fold" for a in s["legal"]) else client.post(
+            "/api/game/act", json={"table_id": s["table_id"], **{
+                k: s["legal"][0][k] for k in ("type", "amount")}}).json()
+    s = client.post(f"/api/game/next?table_id={s['table_id']}").json()
+    assert s["button"] == (first + 1) % len(s["seats"])
+
+
 def test_unknown_persona_is_rejected():
     assert client.post("/api/game/new",
                        json={"opponents": ["wizard"]}).status_code == 400

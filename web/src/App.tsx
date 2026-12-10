@@ -63,13 +63,13 @@ export default function App() {
 
   return (
     <div style={{ maxWidth: 1180, margin: "0 auto", padding: "var(--s-6) var(--s-4) var(--s-12)" }}>
-      <header style={{ display: "flex", alignItems: "baseline", gap: "var(--s-3)", marginBottom: "var(--s-4)" }}>
+      <header className="app-header" style={{ display: "flex", alignItems: "baseline", gap: "var(--s-3)", marginBottom: "var(--s-4)", flexWrap: "wrap" }}>
         <h1 style={{
           margin: 0, fontSize: "var(--t-20)", fontWeight: 650, letterSpacing: "-0.01em",
         }}>
           Poker <span style={{ color: "var(--gold)" }}>Trainer</span>
         </h1>
-        <span className="muted" style={{ fontSize: "var(--t-12)" }}>
+        <span className="muted app-tagline" style={{ fontSize: "var(--t-12)" }}>
           not just what your equity is — why
         </span>
         <span style={{ marginLeft: "auto", display: "flex", gap: "var(--s-1)" }}>

@@ -234,6 +234,8 @@ class Table:
             "board": [str(c) for c in h.board],
             "pot": h.pot,
             "to_call": max(0, h.current_bet - hero.committed),
+            "button": h.button,
+            "blinds": [self.small_blind, self.big_blind],
             "seats": [
                 {
                     "name": p.name,

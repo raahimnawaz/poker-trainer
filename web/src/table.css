@@ -1,0 +1,258 @@
+/* The felt, the cards and the dashboard drawer.
+ *
+ * The table keeps to the app's rule that colour belongs to data: the felt is
+ * a dark surface, not casino green, and the rail is a gold hairline because
+ * gold is chrome. */
+
+/* ---------------------------------------------------------------- cards */
+
+.pcard {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  border-radius: 5px;
+  background: linear-gradient(170deg, #252a32, var(--bg-raised) 60%);
+  border: 1px solid var(--line-strong);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 4px 10px -4px rgb(0 0 0 / 0.7);
+  font-family: var(--mono);
+  font-weight: 650;
+  line-height: 1;
+}
+.pcard-rank { position: absolute; top: 4px; left: 5px; text-align: center; }
+.pcard-pip { position: absolute; right: 5px; bottom: 3px; opacity: 0.9; }
+
+.pcard-back {
+  background:
+    repeating-linear-gradient(45deg, transparent 0 4px, rgb(212 175 55 / 0.10) 4px 5px),
+    repeating-linear-gradient(-45deg, transparent 0 4px, rgb(212 175 55 / 0.10) 4px 5px),
+    var(--bg-raised);
+  border-color: var(--gold-dim);
+}
+
+.pcard-slot {
+  display: inline-block;
+  flex: none;
+  border-radius: 5px;
+  border: 1px dashed var(--line);
+}
+
+/* ---------------------------------------------------------------- felt */
+
+.felt-wrap { padding: 64px 72px 92px; }
+
+.felt {
+  position: relative;
+  aspect-ratio: 2.15 / 1;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 42%, #181b21 0%, #101215 62%, #0c0d10 100%);
+  border: 12px solid #15171b;
+  box-shadow:
+    0 0 0 1px var(--gold-dim),
+    inset 0 0 0 1px rgb(255 255 255 / 0.05),
+    inset 0 10px 40px rgb(0 0 0 / 0.6),
+    0 30px 80px -30px rgb(0 0 0 / 0.9);
+}
+.felt-inner {
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  border: 1px solid var(--line-subtle);
+  pointer-events: none;
+}
+
+.felt-centre {
+  position: absolute;
+  left: 50%; top: 47%;
+  transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center;
+  gap: var(--s-2);
+}
+.felt-board { display: flex; gap: 6px; }
+.felt-pot { font-size: var(--t-14); }
+.felt-pot .figure { font-size: var(--t-20); color: var(--gold-bright); font-weight: 650; }
+.felt-event {
+  font-size: var(--t-11);
+  max-width: 260px;
+  text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.felt-bet {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--t-12);
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.45);
+  border: 1px solid var(--line);
+}
+.chip-dot {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: radial-gradient(circle, var(--bg-raised) 35%, var(--text-secondary) 38% 55%, var(--bg-raised) 58%);
+  border: 1px solid var(--text-secondary);
+}
+
+.dealer-btn {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 22px; height: 22px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 11px; font-weight: 700;
+  color: var(--bg-base);
+  background: var(--text-primary);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.6);
+  transition: left 300ms var(--ease), top 300ms var(--ease);
+}
+
+/* ---------------------------------------------------------------- seats */
+
+.seat {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center;
+  gap: 4px;
+  transition: opacity 200ms var(--ease);
+}
+.seat-hero { transform: translate(-50%, -34%); }
+.seat-folded { opacity: 0.42; }
+
+.seat-cards { display: flex; gap: 3px; min-height: 42px; }
+.seat-hero .seat-cards { gap: 6px; min-height: 82px; }
+
+.seat-plate {
+  min-width: 112px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  text-align: center;
+  line-height: 1.25;
+}
+.seat-name { font-size: var(--t-12); font-weight: 600; }
+.seat-hero .seat-name { color: var(--gold-bright); }
+.seat-stack { font-size: var(--t-12); color: var(--text-secondary); }
+.seat-stack .num { font-family: var(--mono); color: var(--text-primary); }
+
+.seat-acting .seat-plate {
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-specular),
+    0 0 0 1px var(--gold-dim),
+    0 0 18px -2px rgb(212 175 55 / 0.35);
+}
+
+/* ---------------------------------------------------------------- action bar */
+
+.action-bar {
+  display: flex; align-items: center; gap: var(--s-2);
+  flex-wrap: wrap;
+  padding: var(--s-3) var(--s-4);
+}
+.action-bar .act {
+  min-width: 104px;
+  padding: var(--s-2) var(--s-4);
+  font-weight: 600;
+}
+.act-fold { color: var(--text-secondary); }
+.act-primary { border-color: var(--gold-dim); color: var(--gold-bright); }
+
+.verdict {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--t-12);
+}
+.verdict-mark { width: 8px; height: 8px; border-radius: 50%; }
+
+/* ---------------------------------------------------------------- drawer */
+
+.drawer-scrim {
+  position: fixed; inset: 0;
+  background: rgb(0 0 0 / 0.35);
+  opacity: 0; pointer-events: none;
+  transition: opacity 220ms var(--ease);
+  z-index: 40;
+}
+.drawer-scrim.open { opacity: 1; pointer-events: auto; }
+
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  width: min(460px, 100vw);
+  transform: translateX(102%);
+  transition: transform 260ms var(--ease);
+  z-index: 41;
+  display: flex; flex-direction: column;
+  border-radius: 14px 0 0 14px;
+}
+.drawer.open { transform: none; }
+/* the drawer is opaque enough to read figures on: glass on chrome only */
+.drawer.glass { background: color-mix(in srgb, var(--bg-surface) 96%, transparent); }
+
+.drawer-head {
+  display: flex; align-items: center; gap: var(--s-3);
+  padding: var(--s-4);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.drawer-body {
+  flex: 1; overflow-y: auto;
+  padding: var(--s-4);
+  display: grid; gap: var(--s-6); align-content: start;
+}
+
+.kbd {
+  font-family: var(--mono); font-size: 10px;
+  padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px;
+  color: var(--text-muted);
+}
+
+.vitals {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--s-2);
+}
+.vital {
+  padding: var(--s-3);
+  background: var(--bg-base);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-tile);
+}
+.vital .tile-value { font-size: var(--t-28); font-weight: 600; line-height: 1.1; margin-top: 2px; }
+.vital .tile-value.gold { color: var(--gold-bright); }
+.vital-sub { font-size: var(--t-11); color: var(--text-muted); margin-top: 2px; }
+
+.chart-title { font-size: var(--t-12); color: var(--text-secondary); margin-bottom: var(--s-2); }
+.chart-readout { font-size: var(--t-11); min-height: 16px; margin-top: 4px; }
+
+.drawer details {
+  border-top: 1px solid var(--line-subtle);
+  padding-top: var(--s-3);
+}
+.drawer summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex; align-items: center; gap: var(--s-2);
+}
+.drawer summary::-webkit-details-marker { display: none; }
+.drawer summary::before {
+  content: "›"; color: var(--text-muted);
+  transition: transform 150ms var(--ease);
+}
+.drawer details[open] summary::before { transform: rotate(90deg); }
+/* panels nested in the drawer lose their own chrome */
+.drawer details .panel {
+  background: none; border: none; box-shadow: none;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  padding: var(--s-3) 0 0 !important;
+}
+.drawer details .panel::before, .drawer details .panel::after { display: none; }
+
+/* ---------------------------------------------------------------- narrow */
+
+@media (max-width: 720px) {
+  .app-tagline { display: none; }
+  .felt-wrap { padding: 56px 8px 96px; }
+  .felt { aspect-ratio: 1.05 / 1; border-width: 8px; }
+  .felt-board { gap: 3px; }
+  .felt-board .pcard, .felt-board .pcard-slot { width: 36px !important; height: 51px !important; }
+  .felt-board .pcard-pip { font-size: 16px !important; }
+  .felt-board .pcard-rank { font-size: 14px !important; }
+  .seat-plate { min-width: 84px; padding: 4px 8px; }
+  .action-bar .act { min-width: 0; flex: 1; }
+}
