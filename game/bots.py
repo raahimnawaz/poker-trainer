@@ -46,6 +46,71 @@ K_REF = 3.2
 RANGE_K = 2.0
 
 
+#: Raise sizes. Bots used to have only two raises, the minimum and all-in,
+#: because that is what `legal_actions` lists, and a hand above a persona's
+#: all-in threshold took the all-in 70% of the time. A maniac's threshold is
+#: its top 38%, so it shoved about a third of its hands, and at five-handed
+#: tables 63% of hands saw a preflop all-in.
+OPEN_BB = 2.5            # first raise preflop, in big blinds (+0.5 per extra player)
+RERAISE_X = 3.0          # a 3-bet is to 3x the bet it raises
+LATER_X = 2.3            # a 4-bet or later is to 2.3x
+RERAISE_SHARE = 0.4      # each re-raise level uses this share of the last one's range
+#: Postflop bet as a share of the pot: 0.5 + 0.35 * aggression, so a nit bets
+#: ~0.6 pot and a maniac ~0.8. Value and bluffs use the same size.
+#: A raise that would put this much of the stack in goes all in instead.
+COMMIT = 0.40
+#: All-in for value is only on the table in a raising war (facing a 3-bet or
+#: more preflop) or postflop with a stack-to-pot ratio below this.
+JAM_SPR = 2.5
+
+
+@dataclass(frozen=True)
+class RaiseMenu:
+    """The raise this bot would make here, and the all-in. Public state only.
+
+    Sizes depend on the board, the pot, the stacks and the persona, never on
+    the bot's cards, so range inference can match the size it saw.
+    """
+
+    standard: Action | None
+    jam: Action | None
+    jam_ok: bool            # deep enough in a raising war to stack off for value
+    level: int = 0          # raises already made on this street
+
+
+def raise_menu(hand: Hand, me: Player, p: Persona) -> RaiseMenu:
+    bounds = hand.raise_bounds(me)
+    if bounds is None:
+        return RaiseMenu(None, None, False)
+    kind, lo, hi = bounds
+    jam = Action(kind, hi)
+    stack_total = me.committed + me.stack
+    level = sum(1 for street, _, text, _ in hand.log
+                if street is hand.street and text.startswith(("raise", "bet")))
+    bb = hand.bb
+    if not hand.board:
+        if level == 0:
+            live = len(hand.in_hand)
+            target = round(bb * (OPEN_BB + 0.5 * max(0, live - 2)))
+        elif level == 1:
+            target = round(hand.current_bet * RERAISE_X)
+        else:
+            target = round(hand.current_bet * LATER_X)
+        jam_ok = level >= 2
+    else:
+        owed = hand.current_bet - me.committed
+        if hand.current_bet == 0:
+            target = round((0.5 + 0.35 * p.aggression) * hand.pot)
+        else:
+            target = round(hand.current_bet * RERAISE_X)
+        behind = min(me.stack, max((q.stack for q in hand.in_hand if q is not me), default=0))
+        jam_ok = behind <= JAM_SPR * (hand.pot + owed)
+    target = max(lo, min(hi, target))
+    if target >= hi or target - me.committed >= COMMIT * stack_total:
+        return RaiseMenu(None, jam, True, level)
+    return RaiseMenu(Action(kind, target), jam, jam_ok, level)
+
+
 def _width(threshold: float, opponents: int) -> float:
     """A six-handed percentile threshold, moved to `opponents` opponents."""
     return threshold ** (K_REF / max(1, opponents))
@@ -116,6 +181,8 @@ class RuleBot:
         for a in legal:
             by_type.setdefault(a.type, []).append(a)
 
+        menu = raise_menu(hand, me, p)
+        self._menu = menu
         if not hand.board:
             opponents = len(hand.in_hand) - 1
             # Equity against the raiser. A small raise heads-up comes from a
@@ -160,7 +227,12 @@ class RuleBot:
         two roughly cancel, so the measured frequency tracks the parameter.
         """
         plays = _soft(strength, _width(1.0 - p.vpip, opponents))
-        raises = _soft(strength, _width(1.0 - p.pfr, opponents))
+        # Each re-raise narrows the raising range: a 3-bet range is ~40% the
+        # width of an opening range and a 4-bet ~40% of that. Raising with
+        # the same hands at every level turned most raising wars into
+        # all-ins.
+        level = self._menu.level
+        raises = _soft(strength, _width(1.0 - p.pfr * RERAISE_SHARE ** level, opponents))
 
         # Facing more than the standard price, continue only with the equity
         # to pay for it -- against a typical opening range, not a random hand,
@@ -240,15 +312,17 @@ class RuleBot:
 
     def _add_aggression(self, w, by_type, p: Persona, strength: float,
                         weight: float) -> None:
-        """Split raise weight between a small raise and a jam.
+        """Put raise weight on this spot's standard size, and some on all-in.
 
-        `allin_threshold` decides how much of it goes to the shove, which is
-        what makes an all-in-happy persona actually shove.
+        All-in takes 70% of the weight only for a hand at or above the
+        persona's `allin_threshold` and only when stacking off makes sense
+        (`RaiseMenu.jam_ok`); otherwise the standard size gets it all. When
+        the standard size would commit the stack anyway, it is the all-in.
         """
         if weight <= 0:
             return
-        raises = by_type.get(ActionType.RAISE) or by_type.get(ActionType.BET) or []
-        if not raises:
+        menu: RaiseMenu = self._menu
+        if menu.standard is None and menu.jam is None:
             # Nothing to raise to -- hero is already all-in, or this player is.
             # A hand that wanted to raise still wants to continue, so the weight
             # goes to calling rather than being dropped. Dropping it silently
@@ -258,18 +332,13 @@ class RuleBot:
             self._add(w, by_type, ActionType.CALL, weight)
             self._add(w, by_type, ActionType.CHECK, weight)
             return
-        jam_share = 0.0
-        if strength >= p.allin_threshold:
-            jam_share = 0.7
-        elif len(raises) > 1:
-            jam_share = 0.05 + 0.35 * max(0.0, p.aggression - 0.5)
-
-        small, big = raises[0], raises[-1]
-        if small is big:
-            w[small] = w.get(small, 0.0) + weight
-        else:
-            w[small] = w.get(small, 0.0) + weight * (1 - jam_share)
-            w[big] = w.get(big, 0.0) + weight * jam_share
+        if menu.standard is None:
+            w[menu.jam] = w.get(menu.jam, 0.0) + weight
+            return
+        jam_share = 0.7 if (menu.jam_ok and strength >= p.allin_threshold) else 0.0
+        w[menu.standard] = w.get(menu.standard, 0.0) + weight * (1 - jam_share)
+        if jam_share:
+            w[menu.jam] = w.get(menu.jam, 0.0) + weight * jam_share
 
     # ------------------------------------------------------------ tilt
 

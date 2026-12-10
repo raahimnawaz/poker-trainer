@@ -169,6 +169,19 @@ hands, instead of against one random hand. It used to fold to a half-pot flop
 bet 3–8% of the time; now 29–45% (station least, tag most), near the 40–50%
 real players fold to a flop bet.
 
+**Bots raise real sizes.** They used to have two raises, the minimum and
+all-in, and the same hands raised at every level, so raising wars ended in
+all-ins: five-handed, 63% of hands saw a preflop all-in. Now a bot opens to
+2.5 big blinds (plus half a blind per extra player), re-raises to 3x, raises
+again to 2.3x, and bets 0.5 + 0.35 x aggression of the pot after the flop
+(a nit ~0.6, a maniac ~0.8). Each re-raise level uses 40% of the last one's
+range. All-in is for a raising war or a low stack-to-pot ratio (below 2.5),
+or when a raise would commit 40% of the stack anyway. Measured over 2,000
+hands per table: preflop all-ins 1-6% of hands (from 24-63%), and five-handed
+20% of hands end before the flop (from 42%). Heads-up 61% still end
+preflop: the bots do not know position, so the button folds as often as the
+big blind.
+
 **Personas are vectors, not categories.** Named archetypes are regions of a
 continuous parameter space, and each bot samples its own point. A model trained
 against four fixed opponents would learn four-way classification; against a

@@ -108,9 +108,10 @@ def test_policy_is_a_distribution_over_legal_actions_only():
         while not h.finished:
             me = h.actor()
             probs = bot.action_probabilities(h, me)
-            legal = set(h.legal_actions(me))
+            # any size within the raise bounds is legal, not just the two
+            # sizes legal_actions lists
             assert probs, "bot produced no policy"
-            assert set(probs) <= legal
+            assert all(h.is_legal(a, me) for a in probs), probs
             assert sum(probs.values()) == pytest.approx(1.0)
             h.act(bot.act(h, me))
 
@@ -234,3 +235,40 @@ def test_aces_never_fold_to_a_shove():
         probs = bot.action_probabilities(h, me)
         fold = sum(v for a, v in probs.items() if a.type is ActionType.FOLD)
         assert fold < 0.01, f"{archetype} folds aces to a shove {fold:.0%} of the time"
+
+
+def test_preflop_all_ins_are_rare():
+    """Five-handed at 100bb, preflop all-ins are a few percent of hands.
+
+    With only min-raise and all-in to choose from, and the same hands raising
+    at every level, 63% of hands at this table saw a preflop all-in.
+    """
+    names = ["tag", "nit", "lag", "station", "maniac"]
+    rng = random.Random(1)
+    bots = [RuleBot(ARCHETYPES[n], random.Random(10 + i)) for i, n in enumerate(names)]
+    allins = 0
+    n = 800
+    for k in range(n):
+        h = Hand([Player(f"{x}{i}", 200) for i, x in enumerate(names)],
+                 button=k % 5, rng=rng)
+        while not h.finished and not h.board:
+            s = h.to_act
+            a = bots[s].act(h, h.players[s])
+            if (a.type in (ActionType.RAISE, ActionType.BET)
+                    and a.amount >= h.players[s].committed + h.players[s].stack):
+                allins += 1
+                h.act(a)
+                break
+            h.act(a)
+    assert allins / n < 0.10, f"{allins / n:.0%} of hands had a preflop all-in"
+
+
+def test_open_is_a_real_size_not_a_min_raise():
+    """First in, a bot raises to 2.5bb plus half a blind per extra player."""
+    from game.bots import raise_menu
+    h = Hand([Player("A", 200), Player("B", 200), Player("C", 200)], button=0,
+             rng=random.Random(4))
+    me = h.actor()
+    menu = raise_menu(h, me, ARCHETYPES["tag"])
+    assert menu.standard is not None and menu.standard.amount == 6   # 2bb * 3.0
+    assert menu.jam.amount == me.committed + me.stack
