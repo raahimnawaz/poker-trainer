@@ -112,10 +112,18 @@ frontend if it is stale, serves everything from one process on
 http://localhost:8000 and opens a browser. `--dev` runs Vite alongside for hot
 reload while changing the UI; `--no-open` skips the browser.
 
+Optional, and worth it: the Rust equity kernel (needs a Rust toolchain from
+rustup). Without it the app still works, but grading each decision takes
+about 0.7 s instead of about 0.06 s.
+
+```bash
+.venv/bin/pip install "maturin>=1.7,<2" && (cd native && ../.venv/bin/maturin develop -r)
+```
+
 Tests:
 
 ```bash
-.venv/Scripts/python -m pytest -q
+.venv/bin/python -m pytest -q
 ```
 
 Optional, for the leak detector (~25 min of self-play, then a report):
@@ -195,6 +203,18 @@ checked to. Facing a bet, out of position costs 3 points of margin. Before
 this, raiser and caller bet the flop equally (9-33%) at one size on every
 board.
 
+**Scoring reads one table per decision.** Grading a decision asks for
+hero's equity against many ranges: the whole read, then for each bet size
+the hands that call it and the hands that re-raise it. Each was a separate
+Monte Carlo run, 0.7 s per decision. Every villain combo meets the same
+runouts, so the equity against any of those ranges is a weighted mean of
+per-combo equities. `native/` (Rust, via pyo3) computes that table once:
+exact on the flop and turn (3 ms for all 1,081 combos), and about 16k
+runouts shared by every combo preflop (~50 ms on 10 cores). Its hand
+evaluator agrees with eval7 on every one of 200,000 random hand pairs. On
+41 test spots the best action matches the old scorer in 39; the two misses
+are ties within 0.01 chips. Median grading time went from 700 ms to 57 ms.
+
 **Personas are vectors, not categories.** Named archetypes are regions of a
 continuous parameter space, and each bot samples its own point. A model trained
 against four fixed opponents would learn four-way classification; against a
@@ -222,5 +242,5 @@ correctness traps in eval7's convenience API that the engine works around, and
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest -q
+.venv/bin/python -m pytest -q
 ```

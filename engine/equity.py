@@ -202,3 +202,50 @@ def equity_vs_range(
     if method == "exact":
         return _exact_vs_range(hero, combos, board)
     return _sampled_vs_range(hero, combos, board, samples, seed)
+
+
+# ------------------------------------------------------------ per-combo table
+
+#: Most (runout, combo) evaluations one table may cost. Every flop and turn
+#: fits and is exact; preflop samples ~16k runouts shared by every combo
+#: (~50 ms on 10 cores).
+TABLE_BUDGET = 20_000_000
+
+try:                                    # built from native/ by maturin
+    from poker_native import combo_equities as _native_table
+except ImportError:                     # pragma: no cover - depends on the build
+    _native_table = None
+
+#: Card index used by the native kernel: rank * 4 + suit, deuce = 0.
+_INDEX = {c: "23456789TJQKA".index(str(c)[0]) * 4 + "cdhs".index(str(c)[1]) for c in DECK}
+
+
+def combo_table(hero, combos, board=(), *, seed: int = 0) -> dict[tuple, float] | None:
+    """Hero's equity against each villain combo, or None without the native build.
+
+    Every combo meets the same runouts, so the equity against any range over
+    these combos is the weighted mean of its entries (`range_equity`). A
+    scorer asking about many sub-ranges -- the hands that call this size, the
+    hands that re-raise it -- pays for one enumeration instead of one each.
+    Combos sharing a card with hero or the board are dropped.
+    """
+    if _native_table is None:
+        return None
+    dead = mask(hero) | mask(board)
+    keep = [tuple(c) for c in combos if not (mask(c) & dead)]
+    if not keep:
+        return {}
+    eqs = _native_table([_INDEX[c] for c in hero], [_INDEX[c] for c in board],
+                        [(_INDEX[a], _INDEX[b]) for a, b in keep], TABLE_BUDGET, seed)
+    return dict(zip(keep, eqs))
+
+
+def range_equity(table: dict[tuple, float], villain_range) -> float | None:
+    """Equity against a range, read from a combo table. None if they share no combo."""
+    num = den = 0.0
+    for c, w in villain_range.weighted_combos():
+        eq = table.get(tuple(c))
+        if eq is not None and w > 0:
+            num += w * eq
+            den += w
+    return num / den if den > 0 else None

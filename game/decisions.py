@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 
 from engine.analysis import breakdown
-from engine.equity import equity_vs_range
+from engine.equity import combo_table, equity_vs_range, range_equity
 from engine.ranges import Range
 
 from .state import Action, ActionType, Hand, Player, Street
@@ -232,7 +232,8 @@ def score(hand: Hand, seat: int, villain_range: Range,
     to_call = float(hand.current_bet - me.committed)
     villain = hand.players[villain_seat] if villain_seat is not None else None
 
-    eq = equity_vs_range(me.hole, villain_range, hand.board, seed=SEED).equity
+    equity = _equity_reader(me.hole, villain_range, hand.board)
+    eq = equity(villain_range)
     options: list[Option] = []
 
     for act in hand.legal_actions(me):
@@ -260,12 +261,10 @@ def score(hand: Hand, seat: int, villain_range: Range,
         frac = pot_fraction(hand, me, to)
         if villain_bot is not None and villain is not None:
             resp = _response(hand, me, villain, villain_bot, to, villain_range)
-            eq_called = (equity_vs_range(me.hole, resp.calls, hand.board,
-                                         seed=SEED).equity
-                         if len(resp.calls) else 1.0)
+            eq_called = equity(resp.calls) if len(resp.calls) else 1.0
             ev = resp.fold * pot + resp.call * (eq_called * final - risk)
             for amt, (share, rng) in resp.reraises.items():
-                ev += share * _vs_reraise(hand, me, villain, to, amt, rng)
+                ev += share * _vs_reraise(hand, me, villain, to, amt, rng, equity)
             options.append(Option(name, ev, resp.fold, eq_called, frac,
                                   reraise=resp.reraise))
         else:
@@ -277,8 +276,25 @@ def score(hand: Hand, seat: int, villain_range: Range,
     return Scored(options, label, eq)
 
 
+def _equity_reader(hole, villain_range: Range, board):
+    """Equity against villain_range or any sub-range of it.
+
+    With the native kernel, one per-combo table is built for the decision and
+    every sub-range is a weighted mean over it. Without it, each sub-range is
+    its own Monte Carlo run, as before (about 15x slower).
+    """
+    table = combo_table(hole, [c for c, w in villain_range.weighted_combos() if w > 0],
+                        board, seed=SEED)
+    if table is not None:
+        def equity(rng: Range) -> float:
+            eq = range_equity(table, rng)
+            return eq if eq is not None else equity_vs_range(hole, rng, board, seed=SEED).equity
+        return equity
+    return lambda rng: equity_vs_range(hole, rng, board, seed=SEED).equity
+
+
 def _vs_reraise(hand: Hand, me: Player, villain: Player, raised_to: int,
-                reraise_to: int, rng: Range) -> float:
+                reraise_to: int, rng: Range, equity=None) -> float:
     """Hero's value after raising to `raised_to` and facing a re-raise.
 
     Hero then folds or calls, whichever is worth more against the hands that
@@ -295,10 +311,7 @@ def _vs_reraise(hand: Hand, me: Player, villain: Player, raised_to: int,
     final = pot + hero_in + float(matched - villain.committed)
     if not len(rng):
         return fold_after
-    # 10k samples, not the default 50k: re-raising ranges are small, the
-    # answer feeds a fold-or-call max, and at 50k this term tripled the time
-    # to score a decision (0.4 s -> 1.3 s median).
-    eq = equity_vs_range(me.hole, rng, hand.board, seed=SEED, samples=10_000).equity
+    eq = (equity or _equity_reader(me.hole, rng, hand.board))(rng)
     return max(fold_after, eq * final - hero_in)
 
 
