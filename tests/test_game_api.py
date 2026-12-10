@@ -386,3 +386,15 @@ def test_preview_rejects_an_out_of_bounds_size():
             assert r.status_code == 400
             return
     pytest.skip("no deal let hero raise")
+
+
+def test_steps_start_at_heros_last_action():
+    s = _new(seed=5)
+    if not s["your_turn"]:
+        pytest.skip("hand ended before hero acted")
+    assert s["steps"][0]["label"] == "blinds posted"
+    pick = next(a for a in s["legal"] if a["type"] in ("check", "call"))
+    s = client.post("/api/game/act", json={"table_id": s["table_id"], "type": pick["type"],
+                                           "amount": pick["amount"]}).json()
+    assert ": you " in s["steps"][0]["label"]
+    assert all("_range" not in f for f in s["steps"])

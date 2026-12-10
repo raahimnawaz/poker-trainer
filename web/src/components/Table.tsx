@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   act, fetchLog, newTable, nextHand, pct0,
-  PERSONAS, type LegalAction, type Replay, type SessionLog, type TableState,
+  PERSONAS, type LegalAction, type Replay, type ReplayFrame, type SessionLog, type TableState,
 } from "../api";
 import { Replayer } from "./Replayer";
 import { frameView } from "./replay-view";
@@ -39,11 +39,29 @@ export function Table() {
     return !h;
   });
 
+  // Playback: a reply can hold several actions and a new street. Show them
+  // one at a time, so you can follow who did what, before the live table.
+  const [play, setPlay] = useState<{ frames: ReplayFrame[]; i: number } | null>(null);
+  useEffect(() => {
+    if (!play) return;
+    const f = play.frames[play.i];
+    const prev = play.frames[play.i - 1];
+    // a new street gets a beat longer, so the cards have time to land
+    const ms = prev && prev.street !== f.street ? STEP_MS + 450 : STEP_MS;
+    const t = window.setTimeout(() => setPlay((p) =>
+      p && p.i + 1 < p.frames.length ? { ...p, i: p.i + 1 } : null), ms);
+    return () => window.clearTimeout(t);
+  }, [play]);
+
   const guard = useCallback(async (fn: () => Promise<TableState>) => {
     setBusy(true);
     setError(null);
     try {
-      setState(await fn());
+      const next = await fn();
+      const steps = reduceMotion() ? [] : next.steps ?? [];
+      // the last step is the live table itself, so only play what comes before
+      setPlay(steps.length > 1 ? { frames: steps.slice(0, -1), i: 0 } : null);
+      setState(next);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -139,17 +157,26 @@ export function Table() {
       )}
 
       <div className={step !== null ? "replaying" : ""}>
-        <Felt state={step !== null && replay && replay.hand_id === state.hand_id && replay.frames[step]
+        <Felt state={play
+          ? frameView(state, play.frames[play.i], false)
+          : step !== null && replay && replay.hand_id === state.hand_id && replay.frames[step]
           ? frameView(state, replay.frames[step], step === replay.frames.length - 1)
           : state} />
       </div>
 
-      <Replayer state={state} step={step}
-                onStep={(s, r) => { setReplay(r); setStep(s); }} />
+      {!play && <Replayer state={state} step={step}
+                onStep={(s, r) => { setReplay(r); setStep(s); }} />}
 
       {/* ---- action ---- */}
       <section className="panel action-bar">
-        {state.finished ? (
+        {play ? (
+          <span className="muted" style={{ fontSize: "var(--t-12)" }}>
+            {play.frames[play.i].label}…
+            <button onClick={() => setPlay(null)} style={{ marginLeft: 10, fontSize: "var(--t-11)", padding: "1px 8px" }}>
+              skip
+            </button>
+          </span>
+        ) : state.finished ? (
           <>
             <button className="act act-primary" onClick={() => guard(() => nextHand(state.table_id))}
                     disabled={busy} autoFocus>
@@ -217,6 +244,13 @@ export function Table() {
                  trail={trail.hand === state.hand_id ? trail.points : []} />
     </div>
   );
+}
+
+/** Time each played-back action stays on the felt. */
+const STEP_MS = 750;
+
+function reduceMotion(): boolean {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
 
 /** A call's `amount` is the street total after calling; show what it costs. */

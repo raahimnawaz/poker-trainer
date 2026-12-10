@@ -118,15 +118,15 @@ class Table:
             action = self.bots[seat].act(h, h.players[seat])
             if seat in self.trackers:
                 self.trackers[seat].observe(h, seat, action, self.bots[seat])
-            self.events.append(f"{h.street.name.lower()}: "
-                               f"{h.players[seat].name} {action}")
+            street = h.street.name.lower()
+            self.events.append(f"{street}: {h.players[seat].name} {action}")
             tally(self.stats[seat], h, seat, h.players[seat], action,
                   self.seen_preflop, self.raised_preflop)
             h.act(action)
             for t in self.trackers.values():
                 if h.board:
                     t.remove(h.board)
-            self._frame(f"{h.players[seat].name} {action}", actor=seat)
+            self._frame(f"{street}: {h.players[seat].name} {action}", actor=seat)
             guard += 1
             if guard > 200:
                 raise RuntimeError("bots failed to yield the action")
@@ -199,14 +199,15 @@ class Table:
                 ],
             }
 
-        self.events.append(f"{h.street.name.lower()}: you {action}")
+        street = h.street.name.lower()
+        self.events.append(f"{street}: you {action}")
         tally(self.stats[HERO], h, HERO, h.players[HERO], action,
               self.seen_preflop, self.raised_preflop)
         h.act(action)
         for t in self.trackers.values():
             if h.board:
                 t.remove(h.board)
-        self._frame(f"you {action}", actor=HERO)
+        self._frame(f"{street}: you {action}", actor=HERO)
         self.run_bots()
 
     # ------------------------------------------------------------ replay
@@ -230,6 +231,20 @@ class Table:
             "confidence": tracker.confidence if tracker else 0.0,
         })
         self.replay_cache = None
+
+    def recent_steps(self) -> list[dict]:
+        """The frames since hero last acted (hero's own action included).
+
+        One request can carry several bot actions and a new street; the table
+        plays these back one at a time instead of jumping to the end.
+        """
+        start = 0
+        for i in range(len(self.frames) - 1, -1, -1):
+            if self.frames[i]["actor"] == HERO:
+                start = i
+                break
+        return [{k: v for k, v in f.items() if not k.startswith("_")}
+                | {"equity": None} for f in self.frames[start:]]
 
     def replay(self) -> dict:
         """Every frame of the current hand, with hero's equity at each.
@@ -380,6 +395,7 @@ class Table:
             "events": self.events[-12:],
             "revealed": self.revealed,
             "showdown": self.showdown if h.finished else None,
+            "steps": self.recent_steps(),
             "range": {
                 "text": f"inferred from {seen} action(s)",
                 "confidence": confidence,

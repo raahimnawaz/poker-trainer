@@ -203,6 +203,8 @@ export interface TableState {
   revealed: Record<string, string[]>;
   /** Set once the hand is over: who won, and each shown hand in words. */
   showdown: Showdown | null;
+  /** What happened since you last acted, for playing back one step at a time. */
+  steps?: ReplayFrame[];
   range: {
     text: string;
     confidence: number;
