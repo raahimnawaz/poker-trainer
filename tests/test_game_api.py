@@ -255,3 +255,43 @@ def test_the_most_recently_used_table_survives_eviction():
             # touching it must keep it alive
             client.get(f"/api/game/state?table_id={keep}")
     assert keep in TABLES, "an actively used table was evicted"
+
+
+def _hero_can_raise():
+    for seed in range(40):
+        s = _new(seed=seed)
+        if s["your_turn"] and s["raise_bounds"] and \
+                s["raise_bounds"]["max"] - s["raise_bounds"]["min"] > 2:
+            return s
+    pytest.skip("no deal let hero raise")
+
+
+def test_any_size_between_the_bounds_is_accepted_and_scored():
+    s = _hero_can_raise()
+    b = s["raise_bounds"]
+    odd = b["min"] + 1
+    r = client.post("/api/game/act", json={"table_id": s["table_id"],
+                                           "type": b["type"], "amount": odd})
+    assert r.status_code == 200, r.text
+    last = r.json()["last_score"]
+    assert last["chosen"] == f"{b['type']} to {odd}"
+    assert any(o["action"] == last["chosen"] for o in last["options"])
+    assert all("pot_fraction" in o for o in last["options"])
+
+
+def test_a_size_outside_the_bounds_is_rejected():
+    s = _hero_can_raise()
+    b = s["raise_bounds"]
+    r = client.post("/api/game/act", json={"table_id": s["table_id"],
+                                           "type": b["type"], "amount": b["min"] - 1})
+    assert r.status_code == 400
+    assert "any" in r.json()["detail"]
+
+
+def test_preflop_sizing_carries_a_note():
+    s = _hero_can_raise()
+    assert s["street"] == "PREFLOP"
+    b = s["raise_bounds"]
+    last = client.post("/api/game/act", json={
+        "table_id": s["table_id"], "type": b["type"], "amount": b["min"]}).json()["last_score"]
+    assert last["size_note"]

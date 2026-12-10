@@ -152,6 +152,8 @@ export interface ScoredOption {
   ev: number;
   fold_equity: number | null;
   equity_when_called: number | null;
+  /** Bets and raises only: the size as a fraction of the pot after calling. */
+  pot_fraction: number | null;
 }
 
 export interface LastScore {
@@ -161,6 +163,8 @@ export interface LastScore {
   verdict: "optimal" | "close" | "mistake";
   equity: number;
   options: ScoredOption[];
+  /** Set when the sizes in `options` should not be compared on fold equity. */
+  size_note: string | null;
 }
 
 /** The dashboard bands, computed against the *inferred* range. */
@@ -193,6 +197,8 @@ export interface TableState {
   blinds: [number, number];
   seats: Seat[];
   legal: LegalAction[];
+  /** Any whole-chip total from min to max is a legal bet or raise. */
+  raise_bounds: { type: "bet" | "raise"; min: number; max: number } | null;
   events: string[];
   revealed: Record<string, string[]>;
   range: {

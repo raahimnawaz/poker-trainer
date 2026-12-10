@@ -127,10 +127,13 @@ class Table:
             raise HTTPException(400, "no hand in progress")
         if h.to_act != HERO:
             raise HTTPException(400, "it is not your turn")
-        legal = h.legal_actions(h.players[HERO])
-        if action not in legal:
+        if not h.is_legal(action, h.players[HERO]):
+            legal = h.legal_actions(h.players[HERO])
+            bounds = h.raise_bounds(h.players[HERO])
+            sized = (f", or any {bounds[0].value} from {bounds[1]} to {bounds[2]}"
+                     if bounds else "")
             raise HTTPException(400, f"illegal action; legal: "
-                                     f"{[str(a) for a in legal]}")
+                                     f"{[str(a) for a in legal]}{sized}")
 
         # Score before the state moves on. Only quiz mode pays for the villain
         # policy sweep, which is the expensive half.
@@ -138,7 +141,7 @@ class Table:
         if villain is not None:
             rng = self.trackers[villain].to_range()
             sc = score(h, HERO, rng,
-                       villain_seat=villain if self.quiz else None,
+                       villain_seat=villain,
                        villain_bot=self.bots[villain] if self.quiz else None,
                        chosen=action)
             self.log.add(self.hand_id, h, HERO, sc,
@@ -152,9 +155,17 @@ class Table:
                 "options": [
                     {"action": o.action, "ev": round(o.ev, 2),
                      "fold_equity": o.fold_equity,
-                     "equity_when_called": o.equity_when_called}
+                     "equity_when_called": o.equity_when_called,
+                     "pot_fraction": o.pot_fraction}
                     for o in sorted(sc.options, key=lambda o: -o.ev)
                 ],
+                # The bots' preflop policy reads hand strength and nothing
+                # about price, so preflop fold equity is the same for a
+                # min-raise and a shove. Sizes still get valued, but say so.
+                "size_note": (
+                    "Preflop, these bots fold the same share to any raise size, "
+                    "so the sizes here differ only in pot and risk, not in "
+                    "fold equity." if h.street is Street.PREFLOP else None),
             }
 
         self.events.append(f"{h.street.name.lower()}: you {action}")
@@ -249,6 +260,11 @@ class Table:
                 }
                 for i, p in enumerate(h.players)
             ],
+            "raise_bounds": (
+                (lambda b: {"type": b[0].value, "min": b[1], "max": b[2]})(
+                    h.raise_bounds(hero))
+                if not h.finished and h.to_act == HERO
+                and h.raise_bounds(hero) else None),
             "legal": [
                 {"type": a.type.value, "amount": a.amount, "label": str(a)}
                 for a in (h.legal_actions(hero) if not h.finished

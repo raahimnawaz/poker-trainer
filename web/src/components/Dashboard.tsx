@@ -122,7 +122,7 @@ function Vitals({ state }: { state: TableState }) {
                : last.ev_gap > 0 ? `cost ${last.ev_gap.toFixed(1)} chips, best ${last.best}` : "the best option"} />
       <Vital label="chips given up"
              value={sess.chips_lost.toFixed(1)}
-             sub={optimal === null ? "this session" : `${sess.decisions} decisions, ${pct0(optimal)} optimal`} />
+             sub={optimal === null ? "this session" : `${sess.decisions} decision${sess.decisions === 1 ? "" : "s"}, ${pct0(optimal)} optimal`} />
     </div>
   );
 }
@@ -270,7 +270,7 @@ function SessionLine({ decisions }: { decisions: DecisionRow[] }) {
             {h.ev_gap.toFixed(1)}<span className="muted"> chips</span></>
         ) : (
           <span className="muted">
-            <span style={{ color: "var(--neg)" }}>●</span> mistake · total {cum[n - 1].toFixed(1)} over {n} decisions
+            <span style={{ color: "var(--neg)" }}>●</span> mistake · total {cum[n - 1].toFixed(1)} over {n} decision{n === 1 ? "" : "s"}
           </span>
         )}
       </div>
@@ -330,7 +330,12 @@ function ScoreTable({ score }: { score: LastScore }) {
             <tr key={o.action} style={{
               color: o.action === score.chosen ? "var(--gold-bright)" : "var(--text-primary)",
             }}>
-              <td style={{ padding: "2px 12px 2px 0" }}>{o.action}</td>
+              <td style={{ padding: "2px 12px 2px 0" }}>
+                {o.action}
+                {o.pot_fraction !== null && (
+                  <span className="muted"> · {o.pot_fraction.toFixed(2)}×</span>
+                )}
+              </td>
               <td style={{ padding: "2px 12px 2px 0" }}>{o.ev >= 0 ? "+" : ""}{o.ev.toFixed(2)}</td>
               <td className="secondary" style={{ padding: "2px 12px 2px 0" }}>
                 {o.fold_equity === null ? "—" : pct0(o.fold_equity)}
@@ -342,6 +347,12 @@ function ScoreTable({ score }: { score: LastScore }) {
           ))}
         </tbody>
       </table>
+      {score.size_note && (
+        <p style={{ fontSize: "var(--t-11)", color: "var(--text-secondary)",
+                    borderLeft: "2px solid var(--gold-dim)", paddingLeft: "var(--s-2)" }}>
+          {score.size_note}
+        </p>
+      )}
       <p className="muted" style={{ fontSize: "var(--t-11)", marginBottom: 0 }}>
         Fold frequencies come from the opponent's own policy against the range
         they have shown, not from a slider.

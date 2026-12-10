@@ -20,9 +20,10 @@ export function useDrawer(): [boolean, (v: boolean | ((o: boolean) => boolean)) 
   }, [open]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Escape closes from anywhere; D is a letter, so not while typing.
+      if (e.key === "Escape") { setOpen(false); return; }
       const t = e.target as HTMLElement;
       if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") return;
-      if (e.key === "Escape") setOpen(false);
       if ((e.key === "d" || e.key === "D") && !e.metaKey && !e.ctrlKey) setOpen((o) => !o);
     };
     window.addEventListener("keydown", onKey);

@@ -87,6 +87,15 @@ disagree.
 accumulates per-combo results in a single pass and derives the aggregate as
 their weighted mean, rather than walking every (runout, combo) pair twice.
 
+**Any bet size is scored, not just two.** Quiz mode values every raise from
+a menu (min, ⅓, ½, ¾, pot, 1.5× pot, all-in) plus whatever size you picked, so
+a free size is graded against the best size rather than waved through. Fold
+equity for each size asks villain's policy with your raise already in the pot;
+leaving it out (as the scorer did until 2026-12-09) overstated fold equity, on
+30 postflop spots from 83% to 41% for an all-in. One known limit: the bots'
+preflop policy ignores price, so preflop sizes differ only in pot and risk, and
+the quiz says so when it scores one.
+
 **Personas are vectors, not categories.** Named archetypes are regions of a
 continuous parameter space, and each bot samples its own point. A model trained
 against four fixed opponents would learn four-way classification; against a

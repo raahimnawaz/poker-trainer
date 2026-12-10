@@ -196,18 +196,39 @@ class Hand:
         else:
             out.append(Action(ActionType.CHECK))
 
-        # A raise (or opening bet) needs chips beyond the call, and needs the
-        # action to be open. `acted` is cleared for everyone by a full raise
-        # and deliberately left alone by a short all-in, so a player who has
-        # already acted and faces only a short jam may call or fold, not raise.
-        max_to = p.committed + p.stack
-        if max_to > self.current_bet and not p.acted:
-            kind = ActionType.RAISE if self.current_bet > 0 else ActionType.BET
-            smallest = min(self.current_bet + self.min_raise, max_to)
+        bounds = self.raise_bounds(p)
+        if bounds:
+            kind, smallest, max_to = bounds
             out.append(Action(kind, smallest))
             if max_to != smallest:
                 out.append(Action(kind, max_to))       # all-in
         return out
+
+    def raise_bounds(self, p: Player | None = None) -> tuple[ActionType, int, int] | None:
+        """(bet or raise, smallest legal total, all-in total), or None if closed.
+
+        A raise (or opening bet) needs chips beyond the call, and needs the
+        action to be open. `acted` is cleared for everyone by a full raise
+        and deliberately left alone by a short all-in, so a player who has
+        already acted and faces only a short jam may call or fold, not raise.
+        Every whole-chip total between the two bounds is legal.
+        """
+        p = p or self.actor()
+        if p is None:
+            return None
+        max_to = p.committed + p.stack
+        if max_to <= self.current_bet or p.acted:
+            return None
+        kind = ActionType.RAISE if self.current_bet > 0 else ActionType.BET
+        return kind, min(self.current_bet + self.min_raise, max_to), max_to
+
+    def is_legal(self, action: Action, p: Player | None = None) -> bool:
+        """Like `action in legal_actions(p)`, but any size within the bounds."""
+        if action.type in (ActionType.BET, ActionType.RAISE):
+            bounds = self.raise_bounds(p)
+            return (bounds is not None and action.type is bounds[0]
+                    and bounds[1] <= action.amount <= bounds[2])
+        return action in self.legal_actions(p)
 
     # ------------------------------------------------------------ acting
 

@@ -210,3 +210,94 @@ def test_leaks_group_by_a_feature():
     by_street = log.leaks_by("street")
     assert by_street
     assert all(v >= 0.0 for v in by_street.values())
+
+
+# ------------------------------------------------------------ sizing
+
+def _raise_spot():
+    """A postflop spot where hero has room to raise to more than one size."""
+    for seed in range(200):
+        got = _spot(seed)
+        if not got:
+            continue
+        h, bots, tr, a = got
+        b = h.raise_bounds(h.players[0])
+        if b and b[2] - b[1] > 4:
+            return h, bots, tr, b
+    pytest.fail("no spot with a range of raise sizes")
+
+
+def test_an_off_menu_size_is_scored_not_waved_through():
+    """Picking a size nobody valued used to grade as optimal by fallback."""
+    from game.decisions import size_menu
+    from game.state import Action
+    h, bots, tr, (kind, lo, hi) = _raise_spot()
+    menu = size_menu(h, h.players[0])
+    odd = next(x for x in range(lo + 1, hi) if x not in menu)
+    sc = score(h, 0, tr.to_range(), villain_seat=1, villain_bot=bots[1],
+               chosen=Action(kind, odd))
+    assert sc.taken.action == f"{kind.value} to {odd}"
+    assert sc.ev_gap == pytest.approx(sc.best.ev - sc.taken.ev)
+
+
+def test_an_unscored_choice_is_an_error():
+    opts = [Option("fold", 0.0), Option("call", 1.0)]
+    with pytest.raises(LookupError):
+        Scored(opts, "raise to 37", 0.5).taken
+
+
+def test_the_menu_spans_min_to_all_in_inside_the_bounds():
+    from game.decisions import size_menu
+    h, _, _, (_, lo, hi) = _raise_spot()
+    menu = size_menu(h, h.players[0])
+    assert menu[0] == lo and menu[-1] == hi
+    assert menu == sorted(set(menu))
+    assert len(menu) > 2, "no pot-fraction sizes fell inside the bounds"
+
+
+def test_raise_response_restores_the_state():
+    """The response sweep puts hero's chips in the pot; it must take them out."""
+    h, bots, tr, (_, lo, hi) = _raise_spot()
+    hero, villain = h.players
+    before = (h.pot, h.current_bet, h.min_raise, hero.committed, hero.total,
+              hero.stack, list(villain.hole))
+    score(h, 0, tr.to_range(), villain_seat=1, villain_bot=bots[1])
+    after = (h.pot, h.current_bet, h.min_raise, hero.committed, hero.total,
+             hero.stack, list(villain.hole))
+    assert after == before
+
+
+def test_villain_sees_heros_raise_in_the_pot():
+    """The price villain faces must count hero's raise as part of the pot.
+
+    Leaving it out makes every call look worse value than it is, so villain
+    folds more on paper than they would at the table.
+    """
+    from game.decisions import _response
+    h, bots, tr, (_, lo, hi) = _raise_spot()
+    hero, villain = h.players
+    seen = {}
+    real = bots[1].action_probabilities
+
+    def spy(hand, p, table=None):
+        seen["pot"], seen["bet"] = hand.pot, hand.current_bet
+        return real(hand, p, table=table)
+
+    bots[1].action_probabilities = spy
+    pot_before = h.pot
+    _response(h, hero, villain, bots[1], hi, tr.to_range())
+    assert seen["bet"] == hi
+    assert seen["pot"] == pot_before + (hi - hero.committed)
+
+
+def test_a_raise_villain_cannot_match_only_risks_what_they_can_call():
+    """Shoving 400 into someone with 50 behind risks 50, not 400."""
+    h, bots, tr, (kind, lo, hi) = _raise_spot()
+    hero, villain = h.players
+    villain.stack = 5                      # short: can match very little
+    sc = score(h, 0, tr.to_range(), villain_seat=1)   # no policy: no fold equity
+    shove = next(o for o in sc.options if o.action == f"{kind.value} to {hi}")
+    matched = villain.committed + villain.stack
+    risk = matched - hero.committed
+    final = h.pot + risk + (matched - villain.committed)
+    assert shove.ev == pytest.approx(sc.equity * final - risk)

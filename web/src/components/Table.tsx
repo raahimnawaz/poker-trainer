@@ -4,6 +4,7 @@ import {
   PERSONAS, type LegalAction, type SessionLog, type TableState,
 } from "../api";
 import { Felt } from "./Felt";
+import { BetSizer } from "./BetSizer";
 import { Dashboard } from "./Dashboard";
 import { need, useDrawer, verdictColour } from "./dashboard-state";
 
@@ -119,14 +120,30 @@ export function Table() {
             </span>
           </>
         ) : state.your_turn ? (
-          state.legal.map((a) => (
-            <button key={a.label} disabled={busy}
-                    onClick={() => guard(() => act(state.table_id, a))}
-                    className={`act glass-interactive ${a.type === "fold" ? "act-fold" : ""}
-                                ${a.type === "bet" || a.type === "raise" ? "act-primary" : ""}`}>
-              {actionLabel(a, heroMax, Math.min(state.to_call, hero?.stack ?? 0))}
-            </button>
-          ))
+          <>
+            {/* fold / check / call; sizes go through the sizer, or these
+                buttons when the only size left is all-in */}
+            {state.legal
+              .filter((a) => !state.raise_bounds || (a.type !== "bet" && a.type !== "raise"))
+              .map((a) => (
+                <button key={a.label} disabled={busy}
+                        onClick={() => guard(() => act(state.table_id, a))}
+                        className={`act glass-interactive ${a.type === "fold" ? "act-fold" : ""}
+                                    ${a.type === "bet" || a.type === "raise" ? "act-primary" : ""}`}>
+                  {actionLabel(a, heroMax, Math.min(state.to_call, hero?.stack ?? 0))}
+                </button>
+              ))}
+            {state.raise_bounds && hero && (
+              <BetSizer
+                key={`${state.hand_id}-${state.street}-${state.raise_bounds.min}-${state.raise_bounds.max}`}
+                type={state.raise_bounds.type}
+                min={state.raise_bounds.min} max={state.raise_bounds.max}
+                pot={state.pot} owed={state.to_call}
+                currentBet={state.to_call + hero.committed}
+                busy={busy}
+                onAct={(a) => guard(() => act(state.table_id, a))} />
+            )}
+          </>
         ) : (
           <span className="muted" style={{ fontSize: "var(--t-12)" }}>waiting on the table…</span>
         )}

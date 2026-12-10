@@ -36,6 +36,7 @@ class Option:
     ev: float
     fold_equity: float | None = None      # None where the action cannot fold anyone
     equity_when_called: float | None = None
+    pot_fraction: float | None = None     # a bet or raise, as a fraction of the pot
 
     @property
     def label(self) -> str:
@@ -56,10 +57,19 @@ class Scored:
 
     @property
     def taken(self) -> Option:
+        """The option chosen. With nothing chosen, the best one.
+
+        A chosen action that was never valued is an error, not the best
+        option: falling back silently graded every off-menu raise size as
+        optimal.
+        """
+        if not self.chosen:
+            return self.best
         for o in self.options:
             if o.action == self.chosen:
                 return o
-        return self.best
+        raise LookupError(f"{self.chosen!r} was not scored; options: "
+                          f"{[o.action for o in self.options]}")
 
     @property
     def ev_gap(self) -> float:
@@ -76,17 +86,24 @@ class Scored:
         return "mistake"
 
 
-def _response(hand: Hand, villain: Player, bot, raise_to: int,
+def _response(hand: Hand, hero: Player, villain: Player, bot, raise_to: int,
               villain_range: Range) -> tuple[float, Range]:
     """How villain's range answers a raise: (fold share, the range that continues).
 
-    Evaluated against a copy of the state with the raise applied, so villain's
-    policy sees the real price rather than the current one.
+    Evaluated against the state with hero's raise actually in the pot, so
+    villain's policy sees the real price. It used to move only the bet line,
+    which left hero's chips out of the pot and made every raise look worse
+    value for villain to call than it was -- overstating fold equity, and by
+    more the bigger the raise.
     """
-    saved = (hand.current_bet, hand.min_raise, villain.hole)
+    saved = (hand.current_bet, hand.min_raise, villain.hole,
+             hero.committed, hero.total, hero.stack)
     increment = raise_to - hand.current_bet
+    added = raise_to - hero.committed
     hand.current_bet = raise_to
     hand.min_raise = max(hand.min_raise, increment)
+    hero.committed, hero.total, hero.stack = (
+        raise_to, hero.total + added, hero.stack - added)
 
     table = strength_table(hand.board) if hand.board else None
     folds = 0.0
@@ -104,20 +121,56 @@ def _response(hand: Hand, villain: Player, bot, raise_to: int,
             if p_fold < 1.0:
                 continuing[combo] = w * (1.0 - p_fold)
     finally:
-        hand.current_bet, hand.min_raise, villain.hole = saved
+        (hand.current_bet, hand.min_raise, villain.hole,
+         hero.committed, hero.total, hero.stack) = saved
 
     if total <= 0:
         return 0.0, villain_range
     return folds / total, Range(continuing, label="continues")
 
 
+# Bet sizes offered alongside the minimum and the all-in, as fractions of the
+# pot after calling. A raise "to" current_bet + f * (pot + to_call) is the
+# usual meaning of an f-pot raise; with nothing to call it is an f-pot bet.
+POT_FRACTIONS = (0.33, 0.5, 0.75, 1.0, 1.5)
+
+
+def size_menu(hand: Hand, me: Player, extra: int | None = None) -> list[int]:
+    """Raise totals worth scoring: min, the pot fractions, all-in, and `extra`."""
+    bounds = hand.raise_bounds(me)
+    if bounds is None:
+        return []
+    _, lo, hi = bounds
+    owed = hand.current_bet - me.committed
+    sizes = {lo, hi}
+    for f in POT_FRACTIONS:
+        to = hand.current_bet + round(f * (hand.pot + owed))
+        if lo <= to <= hi:
+            sizes.add(to)
+    if extra is not None and lo <= extra <= hi:
+        sizes.add(extra)
+    return sorted(sizes)
+
+
+def pot_fraction(hand: Hand, me: Player, raise_to: int) -> float:
+    owed = hand.current_bet - me.committed
+    base = hand.pot + owed
+    return (raise_to - hand.current_bet) / base if base > 0 else 0.0
+
+
 def score(hand: Hand, seat: int, villain_range: Range,
           villain_seat: int | None = None, villain_bot=None,
           chosen: Action | None = None) -> Scored:
-    """Value every legal action for `seat` against an assumed villain range."""
+    """Value every legal action for `seat` against an assumed villain range.
+
+    Raises are valued at every size in `size_menu`, plus the chosen size if
+    hero picked one off the menu, so a free bet size is graded against the
+    best size rather than against two.
+    """
     me = hand.players[seat]
     pot = float(hand.pot)
     to_call = float(hand.current_bet - me.committed)
+    villain = hand.players[villain_seat] if villain_seat is not None else None
 
     eq = equity_vs_range(me.hole, villain_range, hand.board).equity
     options: list[Option] = []
@@ -125,37 +178,37 @@ def score(hand: Hand, seat: int, villain_range: Range,
     for act in hand.legal_actions(me):
         if act.type is ActionType.FOLD:
             options.append(Option("fold", 0.0))
-
         elif act.type is ActionType.CHECK:
             # Checking keeps the pot as it is; measured against folding, which
             # is worth nothing, a free look at the next card is worth hero's
             # share of the pot already out there.
             options.append(Option("check", eq * pot))
-
         elif act.type is ActionType.CALL:
             options.append(Option("call", eq * (pot + to_call) - to_call))
 
+    bounds = hand.raise_bounds(me)
+    extra = (chosen.amount if chosen is not None
+             and chosen.type in (ActionType.BET, ActionType.RAISE) else None)
+    for to in size_menu(hand, me, extra):
+        name = f"{bounds[0].value} to {to}"
+        # What actually goes in if called: a raise bigger than villain can
+        # match is only good for what they can put in; the rest comes back.
+        cap = villain.committed + villain.stack if villain is not None else to
+        matched = min(to, cap)
+        risk = float(matched - me.committed)
+        final = pot + risk + float(matched - (villain.committed if villain else me.committed))
+        frac = pot_fraction(hand, me, to)
+        if villain_bot is not None and villain is not None:
+            fold_share, continues = _response(hand, me, villain, villain_bot,
+                                              to, villain_range)
+            eq_called = (equity_vs_range(me.hole, continues, hand.board).equity
+                         if len(continues) else 1.0)
+            ev = fold_share * pot + (1 - fold_share) * (eq_called * final - risk)
+            options.append(Option(name, ev, fold_share, eq_called, frac))
         else:
-            cost = float(act.amount - me.committed)
-            name = f"{act.type.value} to {act.amount}"
-            if villain_bot is not None and villain_seat is not None:
-                fold_share, continues = _response(
-                    hand, hand.players[villain_seat], villain_bot,
-                    act.amount, villain_range)
-                if len(continues):
-                    eq_called = equity_vs_range(
-                        me.hole, continues, hand.board).equity
-                else:
-                    eq_called = 1.0
-                final = pot + 2 * cost
-                ev = (fold_share * pot
-                      + (1 - fold_share) * (eq_called * final - cost))
-                options.append(Option(name, ev, fold_share, eq_called))
-            else:
-                # No policy to ask: fall back to equity with no fold equity at
-                # all, which is the pessimistic bound rather than a guess.
-                final = pot + 2 * cost
-                options.append(Option(name, eq * final - cost, 0.0, eq))
+            # No policy to ask: fall back to equity with no fold equity at
+            # all, which is the pessimistic bound rather than a guess.
+            options.append(Option(name, eq * final - risk, 0.0, eq, frac))
 
     label = _name(chosen) if chosen is not None else ""
     return Scored(options, label, eq)
