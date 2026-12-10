@@ -8,22 +8,33 @@ and what the pot is offering you.
 
 Playable against 1-5 bots, with quiz scoring on every decision, a range read
 inferred from each opponent's own play, and a leak detector over your history.
-132 tests passing.
+176 tests passing.
 
 ![The table, mid-hand on the flop](docs/img/table.png)
 
 **Play mode.** An oval table, with you fixed at the bottom. Bets sit in front of
 each seat, there is a dealer button, and whoever is acting is highlighted. You
 can bet any legal size, with shortcuts for min, a third, a half, three
-quarters, pot and all-in, and every size is scored. Cards come in ivory or
-black faces with red or black backs.
+quarters, pot and all-in, and every size is scored. While you drag the size,
+a bar shows how villain's range would answer it: fold, call or re-raise.
+Cards come in ivory or black faces with red or black backs. Bot actions play
+out one at a time (0.75 s each, a little longer when a new card comes), with a
+skip button. Each seat shows a HUD of how that bot has played this session
+(VPIP / PFR / aggression factor). At showdown the five cards that make each hand are
+lifted and the rest dimmed, with the hand named. A music panel in the top bar
+embeds a Spotify or SoundCloud playlist.
+
+**The replayer** steps back through a finished hand action by action. A line
+shows your equity against their range as it stood at each step; click a
+point to jump to it.
 
 ![The dashboard drawer](docs/img/dashboard.png)
 
 **The dashboard** slides out over the side of the table (press `D`). It shows
 six numbers: your equity, the equity you need to call, your edge on a call, how
 strong the read on them is, the verdict on your last decision, and chips given
-up this session. Under those are three charts: your equity against each hand
+up this session. Small sparklines show how the equity and the read moved through the hand.
+Under those are three charts: your equity against each hand
 they can hold with the price marked, chips given up decision by decision, and by
 street. Every option's EV, the 13x13 range grid, the hand log and your worst
 decisions fold out beneath.
@@ -55,25 +66,30 @@ on average for it (+0.7 and +1.0 chips): they re-raise as bluffs, which a
 strong hand gets paid by. Every equity estimate in one scoring pass shares a
 seed, so options are compared on the same sampled runouts; with independent
 draws, sampling noise alone changed the best option in 2–12 of 40 spots.
-Scoring a decision takes about 0.7 s (median; 0.4 s before re-raises).
+Scoring a decision takes about 57 ms (median) with the Rust kernel built,
+about 0.7 s without it (see "Scoring reads one table per decision" below).
 
-**Known limits.** Fold equity comes from one opponent, the first one you
-picked. After a re-raise, hero folds or calls; a fourth bet is not
+**Known limits.** Multiway, fold equity comes from one opponent: the live
+one with the most chips in on this street (until 2026-12-10 it was the first
+opponent picked, even after they folded). After a re-raise, hero folds or calls; a fourth bet is not
 considered, and a call is valued at showdown equity like any other call.
-Reads reset every hand and nothing is saved between sessions. The bots are
+Reads reset every hand and nothing is saved between sessions. Outside quiz
+mode, raises get no fold equity at all. The read assumes you know the bot's
+exact policy, which a real opponent does not give you. The bots are
 rule-based, not a solver.
 
 | Module | Does |
 |---|---|
 | `engine/cards.py` | Card primitives, parsing, deck |
 | `engine/evaluator.py` | The single point of contact with eval7 |
-| `engine/equity.py` | Exact enumeration and unbiased Monte Carlo with a CI |
+| `engine/equity.py` | Exact enumeration and unbiased Monte Carlo with a CI; per-combo equity tables |
+| `native/` | Rust kernel (pyo3) for the per-combo equity table |
 | `engine/ranges.py` | Weighted ranges, 13x13 grid |
 | `engine/metrics.py` | Pot odds, EV, MDF, alpha, SPR, bluff ratios |
 | `engine/analysis.py` | Per-combo breakdown, runout map, outs, blockers |
 | `game/state.py` | NLHE state machine: betting, side pots, showdown |
 | `game/personas.py` | Persona parameter space and named archetypes |
-| `game/strength.py` | Fast hand strength for bot decisions |
+| `game/strength.py` | Fast hand strength and board wetness for bot decisions |
 | `game/bots.py` | Persona-driven rule-based policy |
 | `game/table.py` | Session runner and tracking statistics |
 | `dashboard.py` | Terminal rendering of all four bands |
@@ -104,21 +120,25 @@ range that *continues*, which is what a raise actually has to beat.
 ## Running it
 
 ```bash
-python run.py
+.venv/bin/python run.py
 ```
 
-That is the whole thing: it installs UI dependencies on first run, builds the
+(This Mac has no bare `python` command; use the venv's.) That is the whole thing: it installs UI dependencies on first run, builds the
 frontend if it is stale, serves everything from one process on
 http://localhost:8000 and opens a browser. `--dev` runs Vite alongside for hot
 reload while changing the UI; `--no-open` skips the browser.
 
 Optional, and worth it: the Rust equity kernel (needs a Rust toolchain from
 rustup). Without it the app still works, but grading each decision takes
-about 0.7 s instead of about 0.06 s.
+about 0.7 s instead of about 0.06 s. Build it once, and again after editing
+`native/src/lib.rs`; then restart the server.
 
 ```bash
-.venv/bin/pip install "maturin>=1.7,<2" && (cd native && ../.venv/bin/maturin develop -r)
+.venv/bin/pip install "maturin>=1.7,<2" && (cd native && PATH="$HOME/.cargo/bin:$PATH" ../.venv/bin/maturin develop -r)
 ```
+
+The `PATH` part is only needed if `rustc` is not already on your shell's
+path (rustup installs it to `~/.cargo/bin`).
 
 Tests:
 
@@ -129,11 +149,11 @@ Tests:
 Optional, for the leak detector (~25 min of self-play, then a report):
 
 ```bash
-python scripts/build_dataset.py 2000 data/decisions.json station
+.venv/bin/python scripts/build_dataset.py 2000 data/decisions.json station
 ```
 
 ```bash
-python scripts/leak_report.py
+.venv/bin/python scripts/leak_report.py
 ```
 
 ## Design notes
@@ -164,8 +184,9 @@ few players are in and the raise is small. So a shove folds out more than a
 min-raise.
 
 **Ranges depend on the table.** A persona's `vpip` and `pfr` are six-handed
-numbers, the way tracking sites quote them, and measure within 3 points
-six-handed (the station's PFR runs 14% against 8%). With fewer opponents
+numbers, the way tracking sites quote them, and six-handed VPIP measures
+within 2 points of every persona (PFR within 5; the station's runs 12%
+against 8%). With fewer opponents
 in the hand a bot plays wider: a hand at percentile s beats k random hands
 about s^k of the time, so the threshold t moves to t^(2.4/k), where 2.4 is
 fitted to the six-handed numbers. Position enters the same way: in position
@@ -175,18 +196,19 @@ six-handed thresholds and folded their big blind to a min-raise 42–90% of the
 time; raising any two cards beat every persona but the maniac. Now: nit 69%,
 tag 46%, lag 23%, station 17%, maniac 7%. First in on the button heads-up
 they play nit 42%, tag 66%, lag 87%, station 91%, maniac 95%; in the big
-blind against a 2.5bb open they defend 33%, 54%, 78%, 84%, 93%. Postflop, a bot facing a bet judges
-its hand against the bettor's range, modelled as the better of two random
-hands, instead of against one random hand. It used to fold to a half-pot flop
-bet 3–8% of the time; now 29–45% (station least, tag most), near the 40–50%
-real players fold to a flop bet.
+blind against a 2.5bb open they defend 33%, 54%, 78%, 84%, 93%. 
+
+Postflop, a bot facing a bet judges its hand against the bettor's range,
+modelled as the better of two random hands, instead of against one random
+hand. It used to fold to a half-pot flop bet 3–8% of the time; heads-up in
+the big blind against a continuation bet it now folds 26–49% (station least,
+nit most), near the 40–50% real players fold to a flop bet.
 
 **Bots raise real sizes.** They used to have two raises, the minimum and
 all-in, and the same hands raised at every level, so raising wars ended in
 all-ins: five-handed, 63% of hands saw a preflop all-in. Now a bot opens to
 2.5 big blinds (plus half a blind per extra player), re-raises to 3x, raises
-again to 2.3x, and bets 0.5 + 0.35 x aggression of the pot after the flop
-(a nit ~0.6, a maniac ~0.8). Each re-raise level uses 40% of the last one's
+again to 2.3x, and after the flop bets by board texture (next note). Each re-raise level uses 40% of the last one's
 range. All-in is for a raising war or a low stack-to-pot ratio (below 2.5),
 or when a raise would commit 40% of the stack anyway. Measured over 2,000
 hands per table: preflop all-ins 2-8% of hands (from 24-63%), and five-handed
