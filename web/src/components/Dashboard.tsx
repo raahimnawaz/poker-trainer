@@ -13,7 +13,11 @@ import { need, verdictColour } from "./dashboard-state";
  * three small charts, then everything else folded away. The four full bands
  * are still here, one click down, rather than stacked under the table.
  */
-export function Dashboard({ state, log, open, onClose }: {
+/** One reading per decision this hand, for the tiles' trend lines. */
+export interface TrailPoint { equity: number | null; confidence: number | null }
+
+export function Dashboard({ state, log, open, onClose, trail = [] }: {
+  trail?: TrailPoint[];
   state: TableState;
   log: SessionLog | null;
   open: boolean;
@@ -34,7 +38,7 @@ export function Dashboard({ state, log, open, onClose }: {
         </div>
 
         <div className="drawer-body">
-          <Vitals state={state} />
+          <Vitals state={state} trail={trail} />
 
           {state.analysis && (
             <EquityCurve rows={state.analysis.distribution} need={need(state)} />
@@ -90,7 +94,7 @@ export function Dashboard({ state, log, open, onClose }: {
 
 /* ------------------------------------------------------------ vitals */
 
-function Vitals({ state }: { state: TableState }) {
+function Vitals({ state, trail }: { state: TableState; trail: TrailPoint[] }) {
   const a = state.analysis;
   const eq = a?.equity.value ?? null;
   const req = need(state);
@@ -101,7 +105,7 @@ function Vitals({ state }: { state: TableState }) {
 
   return (
     <div className="vitals">
-      <Vital label="your equity" gold
+      <Vital label="your equity" gold spark={trail.map((t) => t.equity)}
              value={eq === null ? "—" : pct(eq)}
              sub={a ? (a.equity.method === "exact" ? "exact, vs their inferred range"
                : `±${pct(a.equity.ci, 1)}, vs their inferred range`) : "no range read yet"} />
@@ -112,7 +116,7 @@ function Vitals({ state }: { state: TableState }) {
              value={edge === null ? "—" : `${edge >= 0 ? "+" : ""}${(edge * 100).toFixed(1)}`}
              mark={edge === null ? undefined : edge >= 0 ? "var(--pos)" : "var(--neg)"}
              sub={edge === null ? "needs a bet to face" : edge >= 0 ? "points ahead of the price" : "points short of the price"} />
-      <Vital label="read on them"
+      <Vital label="read on them" spark={trail.map((t) => t.confidence)}
              value={a ? pct0(a.confidence) : "—"}
              sub={a ? `${a.observations} action${a.observations === 1 ? "" : "s"}, ${Math.round(a.combos_after)} combos left` : "they have not acted"} />
       <Vital label="last decision"
@@ -127,8 +131,9 @@ function Vitals({ state }: { state: TableState }) {
   );
 }
 
-function Vital({ label, value, sub, gold, mark }: {
+function Vital({ label, value, sub, gold, mark, spark }: {
   label: string; value: string; sub: string; gold?: boolean; mark?: string;
+  spark?: (number | null)[];
 }) {
   return (
     <div className="vital">
@@ -138,7 +143,32 @@ function Vital({ label, value, sub, gold, mark }: {
         <span className={`tile-value ${gold ? "gold" : ""}`}>{value}</span>
       </div>
       <div className="vital-sub">{sub}</div>
+      {spark && <Spark values={spark} />}
     </div>
+  );
+}
+
+/**
+ * How a 0–1 number moved over this hand's decisions. Fixed 0–1 scale, so a
+ * flat line means nothing changed rather than a zoomed-in wobble.
+ */
+function Spark({ values }: { values: (number | null)[] }) {
+  const pts = values.map((v, i) => [i, v] as const).filter(([, v]) => v !== null) as [number, number][];
+  if (pts.length < 2) return <svg className="spark" width="120" height="22" aria-hidden />;
+  const W = 120, H = 22, n = values.length - 1;
+  const x = (i: number) => 2 + (i / n) * (W - 4);
+  const y = (v: number) => 2 + (1 - v) * (H - 4);
+  const d = pts.map(([i, v], k) => `${k ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const [li, lv] = pts[pts.length - 1];
+  return (
+    <svg className="spark" viewBox={`0 0 ${W} ${H}`} width={W} height={H}
+         role="img" aria-label={`this hand: ${pts.map(([, v]) => Math.round(v * 100)).join(", ")}%`}>
+      <line x1="2" x2={W - 2} y1={y(0.5)} y2={y(0.5)} stroke="var(--line-subtle)" strokeDasharray="2 3"
+            vectorEffect="non-scaling-stroke" />
+      <path d={d} fill="none" stroke="var(--text-secondary)" strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      <circle cx={x(li)} cy={y(lv)} r="2.5" fill="var(--gold-bright)" />
+    </svg>
   );
 }
 

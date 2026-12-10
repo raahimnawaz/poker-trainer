@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { LegalAction } from "../api";
+import { useEffect, useState } from "react";
+import { pct0, previewSize, type LegalAction, type SizePreview } from "../api";
 
 const PRESETS: { label: string; f: number | "min" | "max" }[] = [
   { label: "min", f: "min" },
@@ -17,7 +17,7 @@ const PRESETS: { label: string; f: number | "min" | "max" }[] = [
  * bet plus f times the pot after calling, so "½" here is the same size the
  * quiz values as ½ pot. Mount it with a key per decision so it resets.
  */
-export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct }: {
+export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct, tableId, hint }: {
   type: "bet" | "raise";
   min: number;
   max: number;
@@ -26,8 +26,25 @@ export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct }:
   currentBet: number;
   busy: boolean;
   onAct: (a: LegalAction) => void;
+  tableId: string;
+  /** Show how their range would answer this size. Gives the quiz away. */
+  hint: boolean;
 }) {
   const [to, setTo] = useState(min);
+  const [preview, setPreview] = useState<SizePreview | null>(null);
+
+  // Ask the server how villain's range answers this size, once the slider
+  // settles. Each answer is tagged with its size so a late one cannot land
+  // on a different size.
+  useEffect(() => {
+    if (!hint || to < min || to > max) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      previewSize(tableId, to).then((p) => { if (live) setPreview(p); }).catch(() => {});
+    }, 160);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [hint, to, min, max, tableId]);
+  const shown = hint && preview && preview.amount === to ? preview : null;
   const clamp = (x: number) => Math.max(min, Math.min(max, Math.round(x)));
   const sizeOf = (f: number | "min" | "max") =>
     f === "min" ? min : f === "max" ? max : clamp(currentBet + f * (pot + owed));
@@ -65,6 +82,21 @@ export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct }:
           {to === max ? "" : `${frac.toFixed(2)}× pot`}
         </span>
       </button>
+      {hint && (
+        <div className="size-hint" aria-live="polite">
+          <span className="muted">at {to}:</span>
+          <span className="size-hint-bar" role="img"
+                aria-label={shown ? `they fold ${pct0(shown.fold)}, continue ${pct0(shown.continue)}` : "working out"}>
+            <span style={{ flexGrow: shown?.fold ?? 0.5, background: "var(--pos)" }} />
+            <span style={{ flexGrow: shown?.continue ?? 0.5, background: "var(--neg)" }} />
+          </span>
+          <span className="num">
+            {shown ? <>fold <b>{pct0(shown.fold)}</b> &middot; continue <b>{pct0(shown.continue)}</b>
+              {shown.equity_when_called !== null && <> &middot; your equity when called <b>{pct0(shown.equity_when_called)}</b></>}</>
+              : <span className="muted">…</span>}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

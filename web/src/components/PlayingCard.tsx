@@ -19,13 +19,15 @@ type Entrance = "deal" | "flip" | "none";
  * cards are data at dashboard density. On the felt they are cards, so they
  * look like cards.
  */
-export function PlayingCard({ card, size = "md", dim = false, entrance = "deal", order = 0 }: {
+export function PlayingCard({ card, size = "md", dim = false, entrance = "deal", order = 0, extra = "" }: {
   card: string;
   size?: Size;
   dim?: boolean;
   entrance?: Entrance;
   /** Position in a row dealt together, to stagger the entrance. */
   order?: number;
+  /** Extra class, e.g. pcard-win / pcard-dim at showdown. */
+  extra?: string;
 }) {
   const d = DIMS[size];
   const rank = card[0] === "T" ? "10" : card[0];
@@ -33,7 +35,7 @@ export function PlayingCard({ card, size = "md", dim = false, entrance = "deal",
   const red = suit === "h" || suit === "d";
   return (
     <span
-      className={`pcard pcard-face ${red ? "red" : "black"} enter-${entrance}`}
+      className={`pcard pcard-face ${red ? "red" : "black"} enter-${entrance} ${extra}`}
       title={card}
       style={{
         width: d.w, height: d.h,

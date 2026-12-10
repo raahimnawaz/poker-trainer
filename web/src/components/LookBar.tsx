@@ -1,4 +1,5 @@
 import { DECKS, FACES, useLook } from "../prefs";
+import { MusicPanel } from "./MusicPanel";
 
 /** Card face and card back: small switches under the header. */
 export function LookBar() {
@@ -7,6 +8,7 @@ export function LookBar() {
     <div className="look-bar">
       <Toggle label="cards" options={FACES} value={face} onChange={setFace} />
       <Toggle label="backs" options={DECKS} value={deck} onChange={setDeck} />
+      <MusicPanel />
     </div>
   );
 }

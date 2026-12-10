@@ -95,8 +95,24 @@
  * a bet pops onto the felt, the pot ticks when it changes. All of it is
  * switched off by the reduced-motion rule in tokens.css. */
 
+/* A light spring: overshoots a touch and settles, rather than easing to a
+ * dead stop. linear() samples the curve; browsers without it fall back. */
+:root {
+  --spring: cubic-bezier(0.2, 0, 0, 1);
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%,
+                   1.017 19.4%, 1.067, 1.099 24.3%, 1.108 26%, 1.104, 1.090 30.6%,
+                   1.033 37.7%, 1.008 42.1%, 0.993 47.5%, 0.995 61.5%, 1);
+}
+
+/* Cards come from the middle of the table, where the dealer would be, and
+ * land in front of whoever they were dealt to. */
+.felt-board .pcard { --deal-from: 0px -26px; }
+.seat-hero  .pcard { --deal-from: 0px -190px; }
+.seat:not(.seat-hero) .pcard { --deal-from: 0px 150px; }
+
 @keyframes deal {
-  from { opacity: 0; transform: translateY(-14px) scale(0.92); }
+  from { opacity: 0; transform: translate(var(--deal-from, 0px -14px)) scale(0.7) rotate(-4deg); }
+  35%  { opacity: 1; }
   to   { opacity: 1; transform: none; }
 }
 @keyframes flip {
@@ -108,19 +124,29 @@
   to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 @keyframes tick {
-  0%   { color: var(--text-primary); }
-  100% { color: var(--gold-bright); }
+  0%   { color: var(--text-primary); scale: 1.18; }
+  100% { color: var(--gold-bright); scale: 1; }
 }
 @keyframes rise {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: none; }
 }
 
-.enter-deal { animation: deal 320ms var(--ease) both; }
-.enter-flip { animation: flip 360ms var(--ease) both; }
-.pot-tick   { animation: tick 600ms var(--ease); }
+.enter-deal { animation: deal 520ms var(--spring) both; }
+.enter-flip { animation: flip 480ms var(--spring) both; }
+.pot-tick   { display: inline-block; animation: tick 520ms var(--spring); }
 .felt-event { animation: rise 260ms var(--ease) both; }
 .action-bar > * { animation: rise 220ms var(--ease) both; }
+
+/* Showdown: the five cards that won lift, the rest step back. `translate`
+ * is its own property, so it stacks on top of the entrance animation. */
+.pcard { transition: translate 360ms var(--spring), opacity 300ms var(--ease),
+                     filter 300ms var(--ease), box-shadow 300ms var(--ease); }
+.pcard-win { translate: 0 -7px; box-shadow: 0 0 0 1px var(--card-trim), 0 6px 18px -4px rgb(240 199 94 / 0.45) !important; }
+.pcard-dim { opacity: 0.55; filter: brightness(0.45) saturate(0.3); }
+.showdown-line { font-size: var(--t-12); animation: rise 300ms var(--ease) both; }
+.showdown-who { color: var(--gold-bright); font-weight: 600; }
+.seat-won .seat-plate { border-color: var(--gold); box-shadow: 0 0 22px -6px rgb(240 199 94 / 0.55); }
 
 /* ---------------------------------------------------------------- felt */
 
@@ -137,6 +163,21 @@
     inset 0 0 0 1px rgb(255 255 255 / 0.05),
     inset 0 10px 40px rgb(0 0 0 / 0.6),
     0 30px 80px -30px rgb(0 0 0 / 0.9);
+}
+/* Finish: a fine cloth grain, a darker edge, and a pool of light from above. */
+.felt::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 38%, rgb(255 255 255 / 0.05), transparent 55%),
+    radial-gradient(ellipse at 50% 50%, transparent 58%, rgb(0 0 0 / 0.55) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: normal;
+}
+.felt::after {
+  /* a soft shadow on the floor under the table */
+  content: ""; position: absolute; left: 6%; right: 6%; bottom: -46px; height: 60px;
+  background: radial-gradient(ellipse at center, rgb(0 0 0 / 0.75), transparent 70%);
+  filter: blur(8px); z-index: -1; pointer-events: none;
 }
 .felt-inner {
   position: absolute;
@@ -376,3 +417,42 @@
 .seg button:first-child { border-radius: var(--r-ctrl) 0 0 var(--r-ctrl); }
 .seg button:last-child  { border-radius: 0 var(--r-ctrl) var(--r-ctrl) 0; margin-left: -1px; }
 .seg button.on { border-color: var(--gold); color: var(--gold-bright); position: relative; }
+
+/* ---------------------------------------------------------------- HUD */
+
+.seat-hud {
+  margin-top: 3px; font-size: 10px; letter-spacing: 0.02em;
+  color: var(--text-secondary); display: flex; gap: 3px; justify-content: center;
+}
+.seat-hud i { font-style: normal; color: var(--text-muted); }
+.seat-hud .seat-hud-n { margin-left: 4px; }
+
+/* ---------------------------------------------------------------- replay */
+
+.replayer { padding: var(--s-2) var(--s-4) var(--s-3); animation: rise 260ms var(--ease) both; }
+.replayer-head { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.replayer-head button { padding: 2px 10px; font-size: var(--t-12); }
+.replaying .felt { box-shadow: 0 0 0 1px var(--gold), inset 0 10px 40px rgb(0 0 0 / 0.6); }
+
+/* ---------------------------------------------------------------- hint */
+
+.size-hint { display: flex; align-items: center; gap: 8px; font-size: var(--t-11); width: 100%; }
+.size-hint-bar { flex: 1; height: 6px; border-radius: 3px; display: flex; gap: 2px; overflow: hidden; max-width: 260px; }
+.size-hint-bar span { height: 100%; transition: flex-grow 260ms var(--spring); }
+
+/* ---------------------------------------------------------------- spark */
+
+.spark { display: block; margin-top: 4px; overflow: visible; }
+
+/* ---------------------------------------------------------------- music */
+
+.music-btn { font-size: var(--t-12); padding: 2px 10px; display: inline-flex; gap: 6px; align-items: center; }
+.music-panel {
+  position: fixed; right: 16px; top: 112px; z-index: 40;
+  width: min(380px, calc(100vw - 32px)); padding: var(--s-3);
+  transition: opacity 220ms var(--ease), translate 320ms var(--spring);
+}
+.music-panel[data-open="false"] { opacity: 0; translate: 0 12px; pointer-events: none; visibility: hidden; }
+.music-head { display: flex; gap: var(--s-2); align-items: center; margin-bottom: var(--s-2); }
+.music-head input { flex: 1; min-width: 0; font-size: var(--t-12); }
+.music-panel iframe { display: block; width: 100%; border: 0; border-radius: 12px; }

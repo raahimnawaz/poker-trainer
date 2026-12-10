@@ -139,6 +139,8 @@ export interface Seat {
   is_hero: boolean;
   persona: string | null;
   to_act: boolean;
+  /** Session tracking stats for this seat, as a HUD shows them. */
+  hud: { hands: number; vpip: number | null; pfr: number | null; af: number | null } | null;
 }
 
 export interface LegalAction {
@@ -199,6 +201,8 @@ export interface TableState {
   raise_bounds: { type: "bet" | "raise"; min: number; max: number } | null;
   events: string[];
   revealed: Record<string, string[]>;
+  /** Set once the hand is over: who won, and each shown hand in words. */
+  showdown: Showdown | null;
   range: {
     text: string;
     confidence: number;
@@ -212,6 +216,38 @@ export interface TableState {
     chips_lost: number;
     verdicts: Record<string, number>;
   };
+}
+
+export interface Showdown {
+  winners: string[];
+  hands: Record<string, { name: string; best: string[] }>;
+}
+
+export interface ReplayFrame {
+  label: string;
+  actor: number | null;
+  street: string;
+  board: string[];
+  pot: number;
+  to_act: number | null;
+  seats: { stack: number; committed: number; folded: boolean; all_in: boolean }[];
+  confidence: number;
+  /** Hero's equity against villain's range as it stood then; null if unknown. */
+  equity: number | null;
+}
+
+export interface Replay {
+  hand_id: number;
+  hero: string[];
+  frames: ReplayFrame[];
+}
+
+export interface SizePreview {
+  amount: number;
+  fold: number;
+  continue: number;
+  equity_when_called: number | null;
+  pot_fraction: number;
 }
 
 export interface DecisionRow {
@@ -265,3 +301,12 @@ export async function fetchLog(table_id: string): Promise<SessionLog> {
 }
 
 export const PERSONAS = ["nit", "tag", "lag", "station", "maniac"] as const;
+
+export async function fetchReplay(table_id: string): Promise<Replay> {
+  const res = await fetch(`${BASE}/api/game/replay?table_id=${table_id}`);
+  if (!res.ok) throw new Error("could not load the replay");
+  return res.json();
+}
+
+export const previewSize = (table_id: string, amount: number) =>
+  post<SizePreview>("/api/game/preview", { table_id, amount });

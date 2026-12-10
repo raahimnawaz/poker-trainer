@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   act, fetchLog, newTable, nextHand, pct0,
-  PERSONAS, type LegalAction, type SessionLog, type TableState,
+  PERSONAS, type LegalAction, type Replay, type SessionLog, type TableState,
 } from "../api";
+import { Replayer } from "./Replayer";
+import { frameView } from "./replay-view";
+import type { TrailPoint } from "./Dashboard";
 import { Felt } from "./Felt";
 import { BetSizer } from "./BetSizer";
 import { Dashboard } from "./Dashboard";
@@ -23,6 +26,18 @@ export function Table() {
   const [quiz, setQuiz] = useState(true);
   const [seats, setSeats] = useState<string[]>(["lag"]);
   const [drawer, setDrawer] = useDrawer();
+  // replay: which step of the finished hand is on the felt (null = the end)
+  const [step, setStep] = useState<number | null>(null);
+  const [replay, setReplay] = useState<Replay | null>(null);
+  // this hand's equity and read at each of your decisions, for the tiles
+  const [trail, setTrail] = useState<{ hand: number; points: TrailPoint[] }>({ hand: 0, points: [] });
+  const [hint, setHint] = useState(() => {
+    try { return localStorage.getItem("size-hint") === "1"; } catch { return false; }
+  });
+  const toggleHint = () => setHint((h) => {
+    try { localStorage.setItem("size-hint", h ? "0" : "1"); } catch { /* private mode */ }
+    return !h;
+  });
 
   const guard = useCallback(async (fn: () => Promise<TableState>) => {
     setBusy(true);
@@ -50,6 +65,24 @@ export function Table() {
     fetchLog(tableId).then((l) => { if (live) setLog(l); }).catch(() => {});
     return () => { live = false; };
   }, [tableId, decisions]);
+
+  // A new hand starts back at the live table, with an empty trail.
+  const handId = state?.hand_id;
+  useEffect(() => { setStep(null); }, [handId]);
+  const a = state?.analysis;
+  const point = a ? `${a.equity.value}|${a.confidence}` : null;
+  useEffect(() => {
+    if (handId === undefined) return;
+    setTrail((t) => {
+      const points = t.hand === handId ? t.points : [];
+      if (!a) return { hand: handId, points };
+      const p = { equity: a.equity.value, confidence: a.confidence };
+      const last = points[points.length - 1];
+      if (last && last.equity === p.equity && last.confidence === p.confidence) return { hand: handId, points };
+      return { hand: handId, points: [...points, p] };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handId, point]);
 
   // No polling loop here on purpose. The API runs every bot before it
   // responds, so a reply is always either hero's turn or a finished hand.
@@ -105,7 +138,14 @@ export function Table() {
         </div>
       )}
 
-      <Felt state={state} />
+      <div className={step !== null ? "replaying" : ""}>
+        <Felt state={step !== null && replay && replay.hand_id === state.hand_id && replay.frames[step]
+          ? frameView(state, replay.frames[step], step === replay.frames.length - 1)
+          : state} />
+      </div>
+
+      <Replayer state={state} step={step}
+                onStep={(s, r) => { setReplay(r); setStep(s); }} />
 
       {/* ---- action ---- */}
       <section className="panel action-bar">
@@ -140,7 +180,7 @@ export function Table() {
                 min={state.raise_bounds.min} max={state.raise_bounds.max}
                 pot={state.pot} owed={state.to_call}
                 currentBet={state.to_call + hero.committed}
-                busy={busy}
+                busy={busy} tableId={state.table_id} hint={hint}
                 onAct={(a) => guard(() => act(state.table_id, a))} />
             )}
           </>
@@ -161,6 +201,11 @@ export function Table() {
             {eq !== null && <>equity <span style={{ color: "var(--text-primary)" }}>{pct0(eq)}</span></>}
             {req !== null && <>{eq !== null && " · "}need <span style={{ color: "var(--text-primary)" }}>{pct0(req)}</span></>}
           </span>
+          <button onClick={toggleHint} aria-pressed={hint}
+                  title="show how their range answers the size you pick (gives the quiz away)"
+                  style={{ borderColor: hint ? "var(--gold)" : "var(--line)", fontSize: "var(--t-12)" }}>
+            hint
+          </button>
           <button onClick={() => setDrawer((o) => !o)}
                   style={{ borderColor: drawer ? "var(--gold)" : "var(--line)" }}>
             dashboard <span className="kbd" style={{ marginLeft: 4 }}>D</span>
@@ -168,7 +213,8 @@ export function Table() {
         </span>
       </section>
 
-      <Dashboard state={state} log={log} open={drawer} onClose={() => setDrawer(false)} />
+      <Dashboard state={state} log={log} open={drawer} onClose={() => setDrawer(false)}
+                 trail={trail.hand === state.hand_id ? trail.points : []} />
     </div>
   );
 }
