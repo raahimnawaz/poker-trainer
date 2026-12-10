@@ -366,7 +366,7 @@ def features_of(hand: Hand, seat: int, equity: float,
         "stack": float(me.stack),
         "facing_bet": 1.0 if to_call > 0 else 0.0,
         "opponents": float(n - 1),
-        "in_position": 1.0 if _in_position(hand, seat) else 0.0,
+        "in_position": 1.0 if hand.in_position(seat) else 0.0,
         "hand_strength": effective_strength(me.hole, board) if board else 0.0,
         "draw_value": draw_value(me.hole, board) if board else 0.0,
         "board_paired": 1.0 if len(set(ranks)) < len(ranks) else 0.0,
@@ -376,16 +376,6 @@ def features_of(hand: Hand, seat: int, equity: float,
                                 default=0)),
         "range_confidence": confidence,
     }
-
-
-def _in_position(hand: Hand, seat: int) -> bool:
-    """True when everyone still live acts before this seat on later streets."""
-    n = len(hand.players)
-    order = [(seat - hand.button - 1) % n]
-    others = [(i - hand.button - 1) % n
-              for i, p in enumerate(hand.players)
-              if i != seat and not p.folded]
-    return all(order[0] > o for o in others) if others else True
 
 
 @dataclass

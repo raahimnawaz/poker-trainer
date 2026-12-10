@@ -159,11 +159,15 @@ min-raise.
 numbers, the way tracking sites quote them, and measure within 3 points
 six-handed (the station's PFR runs 14% against 8%). With fewer opponents
 in the hand a bot plays wider: a hand at percentile s beats k random hands
-about s^k of the time, so the threshold t moves to t^(3.2/k), where 3.2 is
-fitted to the six-handed numbers. Before this (2026-12-10), heads-up bots used
+about s^k of the time, so the threshold t moves to t^(2.4/k), where 2.4 is
+fitted to the six-handed numbers. Position enters the same way: in position
+after the flop, k counts at half, and the big blind facing a raise (it has a
+blind in already) at 0.7. Before this (2026-12-10), heads-up bots used
 six-handed thresholds and folded their big blind to a min-raise 42–90% of the
-time; raising any two cards beat every persona but the maniac. Now: nit 70%,
-tag 49%, lag 25%, station 18%, maniac 8%. Postflop, a bot facing a bet judges
+time; raising any two cards beat every persona but the maniac. Now: nit 69%,
+tag 46%, lag 23%, station 17%, maniac 7%. First in on the button heads-up
+they play nit 42%, tag 66%, lag 87%, station 91%, maniac 95%; in the big
+blind against a 2.5bb open they defend 33%, 54%, 78%, 84%, 93%. Postflop, a bot facing a bet judges
 its hand against the bettor's range, modelled as the better of two random
 hands, instead of against one random hand. It used to fold to a half-pot flop
 bet 3–8% of the time; now 29–45% (station least, tag most), near the 40–50%
@@ -177,10 +181,9 @@ again to 2.3x, and bets 0.5 + 0.35 x aggression of the pot after the flop
 (a nit ~0.6, a maniac ~0.8). Each re-raise level uses 40% of the last one's
 range. All-in is for a raising war or a low stack-to-pot ratio (below 2.5),
 or when a raise would commit 40% of the stack anyway. Measured over 2,000
-hands per table: preflop all-ins 1-6% of hands (from 24-63%), and five-handed
-20% of hands end before the flop (from 42%). Heads-up 61% still end
-preflop: the bots do not know position, so the button folds as often as the
-big blind.
+hands per table: preflop all-ins 2-8% of hands (from 24-63%), and five-handed
+23% of hands end before the flop (from 42%). Heads-up, 51% end before the
+flop (from 80%); it was 61% until the bots learned position.
 
 **Personas are vectors, not categories.** Named archetypes are regions of a
 continuous parameter space, and each bot samples its own point. A model trained

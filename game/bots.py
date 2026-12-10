@@ -36,7 +36,7 @@ STANDARD_PRICE = 0.25
 #: K_REF is the average number of opponents a six-handed player faces at
 #: their first preflop decision, fitted so a six-max table measures the
 #: configured VPIP (see test_measured_vpip_tracks_the_configured_value).
-K_REF = 3.2
+K_REF = 2.4
 
 #: Facing a bet postflop, the bettor's range is stronger than a random hand.
 #: It is modelled as the better of RANGE_K random hands, so a hand that beats
@@ -111,9 +111,21 @@ def raise_menu(hand: Hand, me: Player, p: Persona) -> RaiseMenu:
     return RaiseMenu(Action(kind, target), jam, jam_ok, level)
 
 
-def _width(threshold: float, opponents: int) -> float:
+#: Position. A player who acts last after the flop realises more of their
+#: equity, so they can play hands that lose money from out of position. In
+#: the strength model that reads as facing fewer opponents: in position,
+#: `opponents` counts at this share. Without it a heads-up button folded as
+#: often as the big blind, and 61% of heads-up hands ended before the flop.
+IP_SHARE = 0.5
+#: The big blind has a blind in already, so calling a raise costs it less
+#: than anyone else and it defends wider than any other seat. Facing a raise
+#: in the big blind, `opponents` counts at this share.
+BB_SHARE = 0.7
+
+
+def _width(threshold: float, opponents: float) -> float:
     """A six-handed percentile threshold, moved to `opponents` opponents."""
-    return threshold ** (K_REF / max(1, opponents))
+    return threshold ** (K_REF / max(0.25, opponents))
 
 
 def _margin(p: Persona) -> float:
@@ -185,6 +197,13 @@ class RuleBot:
         self._menu = menu
         if not hand.board:
             opponents = len(hand.in_hand) - 1
+            seat = hand.players.index(me)
+            effective = opponents * (IP_SHARE if hand.in_position(seat) else 1.0)
+            # still holding only the blind, facing a raise
+            big_blind = (seat == hand.bb_seat and me.committed == hand.bb
+                         and hand.current_bet > hand.bb)
+            if big_blind:
+                effective *= BB_SHARE
             # Equity against the raiser. A small raise heads-up comes from a
             # wide range, close to random; a small raise at a full table from
             # a typical opening range; a big raise from a typical opening
@@ -197,7 +216,7 @@ class RuleBot:
             vs_open = preflop_vs_open(me.hole)
             vs_raiser = vs_open + (preflop_equity(me.hole) - vs_open) * wide / max(1, opponents)
             self._preflop(weights, by_type, p, strength, to_call, price,
-                          vs_raiser, opponents)
+                          vs_raiser, effective)
         else:
             self._postflop(weights, by_type, p, strength, price, to_call)
 
@@ -216,7 +235,7 @@ class RuleBot:
 
     def _preflop(self, w, by_type, p: Persona, strength: float,
                  to_call: int, price: float = 0.0, vs_open: float = 1.0,
-                 opponents: int = round(K_REF)) -> None:
+                 opponents: float = K_REF) -> None:
         """`strength` is the hand's percentile among the 169 classes.
 
         Thresholds are soft rather than hard. A hard cutoff plus a separate

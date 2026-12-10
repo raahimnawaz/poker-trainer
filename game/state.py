@@ -130,13 +130,17 @@ class Hand:
         p.committed += amount
         p.total += amount
 
+    @property
+    def bb_seat(self) -> int:
+        """The seat that posts the big blind."""
+        n = len(self.players)
+        return (self.button + 1) % n if n == 2 else (self.button + 2) % n
+
     def _post_blinds(self) -> None:
         n = len(self.players)
-        if n == 2:
-            # heads-up: the button posts the small blind and acts first preflop
-            sb_seat, bb_seat = self.button, (self.button + 1) % n
-        else:
-            sb_seat, bb_seat = (self.button + 1) % n, (self.button + 2) % n
+        # heads-up: the button posts the small blind and acts first preflop
+        sb_seat = self.button if n == 2 else (self.button + 1) % n
+        bb_seat = self.bb_seat
         self._post(self.players[sb_seat], self.sb)
         self._post(self.players[bb_seat], self.bb)
         self.current_bet = self.bb
@@ -180,6 +184,20 @@ class Hand:
 
     def to_call(self, p: Player) -> int:
         return min(self.current_bet - p.committed, p.stack)
+
+    def in_position(self, seat: int) -> bool:
+        """True when every other live player acts before `seat` after the flop.
+
+        Postflop order starts left of the button, so the button (the small
+        blind heads-up) acts last. A player who has not acted yet preflop
+        still counts as live, so early seats are out of position until the
+        players behind them fold.
+        """
+        n = len(self.players)
+        mine = (seat - self.button - 1) % n
+        others = [(i - self.button - 1) % n for i, p in enumerate(self.players)
+                  if i != seat and not p.folded]
+        return all(mine > o for o in others) if others else True
 
     def legal_actions(self, p: Player | None = None) -> list[Action]:
         """Every action the player to act may legally take."""

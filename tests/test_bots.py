@@ -120,7 +120,11 @@ def test_a_nit_folds_more_than_a_maniac():
     rng = random.Random(11)
     ps = [ARCHETYPES["nit"], ARCHETYPES["maniac"]]
     s = make_session(rng, ps).run(600)
-    assert s.stats[0].vpip < s.stats[1].vpip / 2
+    # Heads-up both play wider than their six-handed VPIP (12% and 62%), the
+    # nit most of all relative to it, so the gap is asserted rather than the
+    # old "less than half" ratio, which only held while ranges ignored
+    # table size.
+    assert s.stats[0].vpip < s.stats[1].vpip - 0.20
 
 
 @pytest.mark.parametrize("archetype", ["nit", "tag", "lag", "station", "maniac"])
@@ -272,3 +276,31 @@ def test_open_is_a_real_size_not_a_min_raise():
     menu = raise_menu(h, me, ARCHETYPES["tag"])
     assert menu.standard is not None and menu.standard.amount == 6   # 2bb * 3.0
     assert menu.jam.amount == me.committed + me.stack
+
+
+@pytest.mark.parametrize("archetype", ["nit", "tag", "lag", "station", "maniac"])
+def test_position_widens_the_range(archetype):
+    """First in, the button plays more hands than the first seat six-handed.
+
+    Bots used to ignore position, so a heads-up button folded as often as the
+    big blind and 61% of heads-up hands ended before the flop.
+    """
+    def first_in(n_players, seat_of):
+        bot = RuleBot(ARCHETYPES[archetype], random.Random(7))
+        rng = random.Random(8)
+        played = 0
+        for _ in range(1500):
+            h = Hand([Player(f"p{i}", 200) for i in range(n_players)], button=0, rng=rng)
+            while h.to_act != seat_of(h):
+                h.act(Action(ActionType.FOLD))
+            played += bot.act(h, h.actor()).type is not ActionType.FOLD
+        return played / 1500
+    button = first_in(6, lambda h: h.button)              # folded to the button
+    early = first_in(6, lambda h: (h.button + 3) % 6)     # first to act
+    assert button > early + 0.05, f"{archetype}: button {button:.0%}, first seat {early:.0%}"
+
+
+def test_in_position_is_the_button_heads_up():
+    h = Hand([Player("A", 200), Player("B", 200)], button=0, rng=random.Random(1))
+    assert h.in_position(0) and not h.in_position(1)
+    assert h.bb_seat == 1
