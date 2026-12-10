@@ -6,7 +6,48 @@ and what the pot is offering you.
 
 ## Status
 
-**Phases 1-5 complete.** 117 tests passing. Playable table, live dashboard, leak detector.
+Playable against 1-5 bots, with quiz scoring on every decision, a range read
+inferred from each opponent's own play, and a leak detector over your history.
+132 tests passing.
+
+![The table, mid-hand on the flop](docs/img/table.png)
+
+**Play mode.** An oval table, with you fixed at the bottom. Bets sit in front of
+each seat, there is a dealer button, and whoever is acting is highlighted. You
+can bet any legal size, with shortcuts for min, a third, a half, three
+quarters, pot and all-in, and every size is scored. Cards come in ivory or
+black faces with red or black backs.
+
+![The dashboard drawer](docs/img/dashboard.png)
+
+**The dashboard** slides out over the side of the table (press `D`). It shows
+six numbers: your equity, the equity you need to call, your edge on a call, how
+strong the read on them is, the verdict on your last decision, and chips given
+up this session. Under those are three charts: your equity against each hand
+they can hold with the price marked, chips given up decision by decision, and by
+street. Every option's EV, the 13x13 range grid, the hand log and your worst
+decisions fold out beneath.
+
+![Analyse mode](docs/img/analyse.png)
+
+**Analyse mode** takes a hand, a board and a range you type, and shows all four
+bands: the range, the equity and why, the decision, and how each runout changes
+it.
+
+<img src="docs/img/mobile.png" width="260" alt="The table at phone width">
+
+**What scoring covers.** Each option is valued against the inferred range, with
+fold equity computed from the opponent's own policy. Bet sizes are compared
+across a menu of pot fractions plus the size you chose. A raise is only worth
+what villain can actually call. Fold equity is computed with your raise already
+in the pot, and before that fix it was overstated: an all-in averaged 82.6%
+fold equity against 41.0% after, over 30 postflop spots. The bots now read the
+price before the flop too, so preflop sizing changes how often they fold.
+
+**Known limits.** Fold equity comes from one opponent, the first one you
+picked. Scoring assumes villain only calls or folds, never re-raises. Reads
+reset every hand and nothing is saved between sessions. The bots are
+rule-based, not a solver.
 
 | Module | Does |
 |---|---|
@@ -15,7 +56,6 @@ and what the pot is offering you.
 | `engine/equity.py` | Exact enumeration and unbiased Monte Carlo with a CI |
 | `engine/ranges.py` | Weighted ranges, 13x13 grid |
 | `engine/metrics.py` | Pot odds, EV, MDF, alpha, SPR, bluff ratios |
-| `engine/analysis.py` | Per-combo breakdown, runout map, outs, blockers |
 | `engine/analysis.py` | Per-combo breakdown, runout map, outs, blockers |
 | `game/state.py` | NLHE state machine: betting, side pots, showdown |
 | `game/personas.py` | Persona parameter space and named archetypes |
@@ -31,7 +71,8 @@ and what the pot is offering you.
 | `ml/leaks.py` | Leak detector, held to a group-by baseline |
 | `run.py` | One command to run all of it |
 
-Not yet built: the learned opponent model, the leak detector, CFR.
+Not yet built: saved reads and per-opponent profiles, invite-only multiplayer,
+the learned opponent model, CFR.
 
 ## The idea
 
