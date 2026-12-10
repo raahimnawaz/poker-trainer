@@ -44,9 +44,23 @@ in the pot, and before that fix it was overstated: an all-in averaged 82.6%
 fold equity against 41.0% after, over 30 postflop spots. The bots now read the
 price before the flop too, so preflop sizing changes how often they fold.
 
+Villain's answer to a raise is split three ways: fold, call, and re-raise at
+each size their policy uses. Facing a re-raise, hero takes the better of
+folding and calling against the hands that make it. Until 2026-12-10 the
+scorer never reopened the action for a villain who had already acted, so the
+rules offered only fold or call and every re-raise was counted as a call;
+re-raises now come to 6–12% of villain's range on average over 40 postflop
+spots per persona, up to 26%. Raises into the lag and maniac are worth more
+on average for it (+0.7 and +1.0 chips): they re-raise as bluffs, which a
+strong hand gets paid by. Every equity estimate in one scoring pass shares a
+seed, so options are compared on the same sampled runouts; with independent
+draws, sampling noise alone changed the best option in 2–12 of 40 spots.
+Scoring a decision takes about 0.7 s (median; 0.4 s before re-raises).
+
 **Known limits.** Fold equity comes from one opponent, the first one you
-picked. Scoring assumes villain only calls or folds, never re-raises. Reads
-reset every hand and nothing is saved between sessions. The bots are
+picked. After a re-raise, hero folds or calls; a fourth bet is not
+considered, and a call is valued at showdown equity like any other call.
+Reads reset every hand and nothing is saved between sessions. The bots are
 rule-based, not a solver.
 
 | Module | Does |

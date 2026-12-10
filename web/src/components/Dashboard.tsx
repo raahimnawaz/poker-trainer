@@ -352,6 +352,7 @@ function ScoreTable({ score }: { score: LastScore }) {
             <th style={{ padding: "2px 12px 4px 0", fontWeight: 500 }}>option</th>
             <th style={{ padding: "2px 12px 4px 0", fontWeight: 500 }}>EV</th>
             <th style={{ padding: "2px 12px 4px 0", fontWeight: 500 }}>they fold</th>
+            <th style={{ padding: "2px 12px 4px 0", fontWeight: 500 }}>re-raise</th>
             <th style={{ padding: "2px 0 4px 0", fontWeight: 500 }}>equity if called</th>
           </tr>
         </thead>
@@ -370,6 +371,9 @@ function ScoreTable({ score }: { score: LastScore }) {
               <td className="secondary" style={{ padding: "2px 12px 2px 0" }}>
                 {o.fold_equity === null ? "—" : pct0(o.fold_equity)}
               </td>
+              <td className="secondary" style={{ padding: "2px 12px 2px 0" }}>
+                {o.reraise === null ? "—" : pct0(o.reraise)}
+              </td>
               <td className="secondary" style={{ padding: "2px 0" }}>
                 {o.equity_when_called === null ? "—" : pct0(o.equity_when_called)}
               </td>
@@ -378,8 +382,10 @@ function ScoreTable({ score }: { score: LastScore }) {
         </tbody>
       </table>
       <p className="muted" style={{ fontSize: "var(--t-11)", marginBottom: 0 }}>
-        Fold frequencies come from the opponent's own policy against the range
-        they have shown, not from a slider.
+        Fold and re-raise frequencies come from the opponent's own policy
+        against the range they have shown, not from a slider. A raise's EV
+        counts their re-raises too, with your better answer to each: fold, or
+        call against the hands that re-raise.
       </p>
     </div>
   );

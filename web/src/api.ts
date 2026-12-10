@@ -154,6 +154,8 @@ export interface ScoredOption {
   ev: number;
   fold_equity: number | null;
   equity_when_called: number | null;
+  /** Share of their range that re-raises this size. */
+  reraise: number | null;
   /** Bets and raises only: the size as a fraction of the pot after calling. */
   pot_fraction: number | null;
 }
@@ -248,6 +250,8 @@ export interface SizePreview {
   amount: number;
   fold: number;
   continue: number;
+  call: number;
+  reraise: number;
   equity_when_called: number | null;
   pot_fraction: number;
 }

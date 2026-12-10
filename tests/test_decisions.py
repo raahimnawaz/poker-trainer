@@ -214,10 +214,10 @@ def test_leaks_group_by_a_feature():
 
 # ------------------------------------------------------------ sizing
 
-def _raise_spot():
+def _raise_spot(seed: int = 0, villain: str = "lag"):
     """A postflop spot where hero has room to raise to more than one size."""
-    for seed in range(200):
-        got = _spot(seed)
+    for seed in range(seed, seed + 200):
+        got = _spot(seed, villain=villain)
         if not got:
             continue
         h, bots, tr, a = got
@@ -260,10 +260,10 @@ def test_raise_response_restores_the_state():
     h, bots, tr, (_, lo, hi) = _raise_spot()
     hero, villain = h.players
     before = (h.pot, h.current_bet, h.min_raise, hero.committed, hero.total,
-              hero.stack, list(villain.hole))
+              hero.stack, list(villain.hole), villain.acted)
     score(h, 0, tr.to_range(), villain_seat=1, villain_bot=bots[1])
     after = (h.pot, h.current_bet, h.min_raise, hero.committed, hero.total,
-             hero.stack, list(villain.hole))
+             hero.stack, list(villain.hole), villain.acted)
     assert after == before
 
 
@@ -301,3 +301,76 @@ def test_a_raise_villain_cannot_match_only_risks_what_they_can_call():
     risk = matched - hero.committed
     final = h.pot + risk + (matched - villain.committed)
     assert shove.ev == pytest.approx(sc.equity * final - risk)
+
+
+# ------------------------------------------------- re-raises
+
+def test_response_shares_cover_the_whole_range():
+    """Fold, call and every re-raise size together account for all of villain."""
+    from game.decisions import _response
+    h, bots, tr, (_, lo, hi) = _raise_spot()
+    hero, villain = h.players
+    for to in (lo, (lo + hi) // 2):
+        r = _response(h, hero, villain, bots[1], to, tr.to_range())
+        assert r.fold + r.call + r.reraise == pytest.approx(1.0, abs=1e-9)
+        assert all(amt > to for amt in r.reraises)
+
+
+def test_a_shove_cannot_be_reraised():
+    """All-in leaves villain nothing to raise with: call or fold only."""
+    from game.decisions import _response
+    h, bots, tr, (_, lo, hi) = _raise_spot()
+    hero, villain = h.players
+    hero_all_in = hero.committed + hero.stack
+    if hi < hero_all_in:
+        pytest.skip("hero's max is capped below all-in here")
+    r = _response(h, hero, villain, bots[1], hi, tr.to_range())
+    assert r.reraise == 0.0
+
+
+def test_facing_a_reraise_is_never_worse_than_folding_to_it():
+    """Hero picks the better of fold and call, so a re-raise costs at most the raise."""
+    from game.decisions import _vs_reraise
+    h, bots, tr, (_, lo, hi) = _raise_spot()
+    hero, villain = h.players
+    for amt in (lo * 2, hi):
+        v = _vs_reraise(h, hero, villain, lo, amt, tr.to_range())
+        assert v >= -(lo - hero.committed) - 1e-9
+
+
+def test_a_reraise_from_hands_that_crush_you_is_folded_to():
+    """Re-raised by only the hands that beat you, the right answer is to fold.
+
+    So the value of facing that re-raise is exactly the raise lost, never a
+    hopeful call. (Re-raises can also raise a raise's value: a range that
+    re-raises as a bluff pays off a strong hand. That is why the scorer keeps
+    both answers rather than assuming one.)
+    """
+    from game.decisions import _vs_reraise
+    from game.strength import effective_strength
+    h, bots, tr, (_, lo, hi) = _raise_spot()
+    hero, villain = h.players
+    mine = effective_strength(hero.hole, h.board)
+    nuts = {c: w for c, w in tr.to_range().weighted_combos()
+            if effective_strength(list(c), h.board) > max(mine, 0.97)}
+    if not nuts:
+        pytest.skip("nothing in their range beats hero here")
+    v = _vs_reraise(h, hero, villain, lo, hi, Range(nuts))
+    assert v == pytest.approx(-(lo - hero.committed))
+
+
+def test_villain_can_reraise_after_checking():
+    """A full raise reopens the action for a player who already checked.
+
+    The scorer left villain's acted flag set, so the rules offered villain
+    only fold or call and every bot's raise weight fell through to calling.
+    """
+    from game.decisions import _response
+    for seed in range(0, 400, 7):
+        h, bots, tr, (_, lo, hi) = _raise_spot(seed=seed, villain="maniac")
+        hero, villain = h.players
+        if villain.acted:
+            r = _response(h, hero, villain, bots[1], lo, tr.to_range())
+            assert r.reraise > 0, "a maniac never re-raises after checking"
+            return
+    pytest.skip("no spot where villain had already acted")

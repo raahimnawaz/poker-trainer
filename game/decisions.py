@@ -37,6 +37,7 @@ class Option:
     fold_equity: float | None = None      # None where the action cannot fold anyone
     equity_when_called: float | None = None
     pot_fraction: float | None = None     # a bet or raise, as a fraction of the pot
+    reraise: float | None = None          # share of their range that re-raises
 
     @property
     def label(self) -> str:
@@ -86,20 +87,58 @@ class Scored:
         return "mistake"
 
 
+@dataclass
+class Response:
+    """How villain's range answers a raise.
+
+    Shares are of villain's range by weight and sum to 1. `reraises` maps each
+    re-raise total villain's policy uses to (its share, the hands that make it).
+    """
+
+    fold: float
+    call: float
+    calls: Range
+    reraises: dict[int, tuple[float, Range]] = field(default_factory=dict)
+
+    @property
+    def continues(self) -> Range:
+        """Every hand that does not fold, calls and re-raises together."""
+        out: dict[tuple, float] = dict(self.calls.weights)
+        for _, rng in self.reraises.values():
+            for c, w in rng.weights.items():
+                out[c] = out.get(c, 0.0) + w
+        return Range(out, label="continues")
+
+    @property
+    def reraise(self) -> float:
+        return sum(share for share, _ in self.reraises.values())
+
+
 def _response(hand: Hand, hero: Player, villain: Player, bot, raise_to: int,
-              villain_range: Range) -> tuple[float, Range]:
-    """How villain's range answers a raise: (fold share, the range that continues).
+              villain_range: Range) -> Response:
+    """How villain's range answers a raise: folds, calls, and re-raises by size.
 
     Evaluated against the state with hero's raise actually in the pot, so
     villain's policy sees the real price. It used to move only the bet line,
     which left hero's chips out of the pot and made every raise look worse
     value for villain to call than it was -- overstating fold equity, and by
     more the bigger the raise.
+
+    Re-raises used to be lumped in with calls, so a raise was valued as if
+    villain never came back over the top. That overrated big raises into
+    ranges that re-raise often.
     """
-    saved = (hand.current_bet, hand.min_raise, villain.hole,
+    saved = (hand.current_bet, hand.min_raise, villain.hole, villain.acted,
              hero.committed, hero.total, hero.stack)
     increment = raise_to - hand.current_bet
     added = raise_to - hero.committed
+    # A full raise reopens the action, so villain may raise again even if
+    # they already acted this street. Leaving `acted` set offered villain
+    # only fold or call, which is why the bots never re-raised in scoring:
+    # their raise weight fell through to calling. A short all-in does not
+    # reopen it, as at the table.
+    if increment >= hand.min_raise:
+        villain.acted = False
     hand.current_bet = raise_to
     hand.min_raise = max(hand.min_raise, increment)
     hero.committed, hero.total, hero.stack = (
@@ -108,25 +147,46 @@ def _response(hand: Hand, hero: Player, villain: Player, bot, raise_to: int,
     table = strength_table(hand.board) if hand.board else None
     folds = 0.0
     total = 0.0
-    continuing: dict[tuple, float] = {}
+    calls: dict[tuple, float] = {}
+    raises: dict[int, dict[tuple, float]] = {}
     try:
         for combo, w in villain_range.weighted_combos():
             if w <= 0:
                 continue
             villain.hole = list(combo)
             probs = bot.action_probabilities(hand, villain, table=table)
-            p_fold = sum(v for a, v in probs.items() if a.type is ActionType.FOLD)
-            folds += w * p_fold
             total += w
-            if p_fold < 1.0:
-                continuing[combo] = w * (1.0 - p_fold)
+            for a, p in probs.items():
+                if p <= 0:
+                    continue
+                if a.type is ActionType.FOLD:
+                    folds += w * p
+                elif a.type in (ActionType.RAISE, ActionType.BET):
+                    bucket = raises.setdefault(a.amount, {})
+                    bucket[combo] = bucket.get(combo, 0.0) + w * p
+                else:
+                    calls[combo] = calls.get(combo, 0.0) + w * p
     finally:
-        (hand.current_bet, hand.min_raise, villain.hole,
+        (hand.current_bet, hand.min_raise, villain.hole, villain.acted,
          hero.committed, hero.total, hero.stack) = saved
 
     if total <= 0:
-        return 0.0, villain_range
-    return folds / total, Range(continuing, label="continues")
+        return Response(0.0, 1.0, villain_range)
+    return Response(
+        fold=folds / total,
+        call=sum(calls.values()) / total,
+        calls=Range(calls, label="calls"),
+        reraises={amt: (sum(c.values()) / total, Range(c, label=f"re-raises to {amt}"))
+                  for amt, c in sorted(raises.items())},
+    )
+
+
+#: One seed for every equity estimate in a scoring pass. When equity is
+#: sampled rather than enumerated, independent draws per option made options
+#: that are really equal differ by chance; on 40 spots per persona that
+#: noise alone changed which option ranked best 2-12 times. Common random
+#: numbers make the comparison between options fair.
+SEED = 20261210
 
 
 # Bet sizes offered alongside the minimum and the all-in, as fractions of the
@@ -172,7 +232,7 @@ def score(hand: Hand, seat: int, villain_range: Range,
     to_call = float(hand.current_bet - me.committed)
     villain = hand.players[villain_seat] if villain_seat is not None else None
 
-    eq = equity_vs_range(me.hole, villain_range, hand.board).equity
+    eq = equity_vs_range(me.hole, villain_range, hand.board, seed=SEED).equity
     options: list[Option] = []
 
     for act in hand.legal_actions(me):
@@ -199,12 +259,15 @@ def score(hand: Hand, seat: int, villain_range: Range,
         final = pot + risk + float(matched - (villain.committed if villain else me.committed))
         frac = pot_fraction(hand, me, to)
         if villain_bot is not None and villain is not None:
-            fold_share, continues = _response(hand, me, villain, villain_bot,
-                                              to, villain_range)
-            eq_called = (equity_vs_range(me.hole, continues, hand.board).equity
-                         if len(continues) else 1.0)
-            ev = fold_share * pot + (1 - fold_share) * (eq_called * final - risk)
-            options.append(Option(name, ev, fold_share, eq_called, frac))
+            resp = _response(hand, me, villain, villain_bot, to, villain_range)
+            eq_called = (equity_vs_range(me.hole, resp.calls, hand.board,
+                                         seed=SEED).equity
+                         if len(resp.calls) else 1.0)
+            ev = resp.fold * pot + resp.call * (eq_called * final - risk)
+            for amt, (share, rng) in resp.reraises.items():
+                ev += share * _vs_reraise(hand, me, villain, to, amt, rng)
+            options.append(Option(name, ev, resp.fold, eq_called, frac,
+                                  reraise=resp.reraise))
         else:
             # No policy to ask: fall back to equity with no fold equity at
             # all, which is the pessimistic bound rather than a guess.
@@ -212,6 +275,31 @@ def score(hand: Hand, seat: int, villain_range: Range,
 
     label = _name(chosen) if chosen is not None else ""
     return Scored(options, label, eq)
+
+
+def _vs_reraise(hand: Hand, me: Player, villain: Player, raised_to: int,
+                reraise_to: int, rng: Range) -> float:
+    """Hero's value after raising to `raised_to` and facing a re-raise.
+
+    Hero then folds or calls, whichever is worth more against the hands that
+    re-raise. Measured, like every option here, against folding now: folding
+    to the re-raise loses what the raise put in. Calling is valued at equity
+    over the final pot, the same showdown approximation a call is valued at,
+    and no fourth bet is considered.
+    """
+    pot = float(hand.pot)
+    fold_after = -float(raised_to - me.committed)
+    cap = me.committed + me.stack
+    matched = min(reraise_to, cap, villain.committed + villain.stack)
+    hero_in = float(matched - me.committed)
+    final = pot + hero_in + float(matched - villain.committed)
+    if not len(rng):
+        return fold_after
+    # 10k samples, not the default 50k: re-raising ranges are small, the
+    # answer feeds a fold-or-call max, and at 50k this term tripled the time
+    # to score a decision (0.4 s -> 1.3 s median).
+    eq = equity_vs_range(me.hole, rng, hand.board, seed=SEED, samples=10_000).equity
+    return max(fold_after, eq * final - hero_in)
 
 
 def _name(action: Action) -> str:

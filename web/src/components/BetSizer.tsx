@@ -86,13 +86,14 @@ export function BetSizer({ type, min, max, pot, owed, currentBet, busy, onAct, t
         <div className="size-hint" aria-live="polite">
           <span className="muted">at {to}:</span>
           <span className="size-hint-bar" role="img"
-                aria-label={shown ? `they fold ${pct0(shown.fold)}, continue ${pct0(shown.continue)}` : "working out"}>
-            <span style={{ flexGrow: shown?.fold ?? 0.5, background: "var(--pos)" }} />
-            <span style={{ flexGrow: shown?.continue ?? 0.5, background: "var(--neg)" }} />
+                aria-label={shown ? `they fold ${pct0(shown.fold)}, call ${pct0(shown.call)}, re-raise ${pct0(shown.reraise)}` : "working out"}>
+            <span style={{ flexGrow: shown?.fold ?? 1, background: "var(--pos)" }} />
+            <span style={{ flexGrow: shown?.call ?? 1, background: "var(--text-muted)" }} />
+            <span style={{ flexGrow: shown?.reraise ?? 1, background: "var(--neg)" }} />
           </span>
           <span className="num">
-            {shown ? <>fold <b>{pct0(shown.fold)}</b> &middot; continue <b>{pct0(shown.continue)}</b>
-              {shown.equity_when_called !== null && <> &middot; your equity when called <b>{pct0(shown.equity_when_called)}</b></>}</>
+            {shown ? <>fold <b>{pct0(shown.fold)}</b> &middot; call <b>{pct0(shown.call)}</b> &middot; re-raise <b>{pct0(shown.reraise)}</b>
+              {shown.equity_when_called !== null && <> &middot; equity vs calls <b>{pct0(shown.equity_when_called)}</b></>}</>
               : <span className="muted">…</span>}
           </span>
         </div>

@@ -194,6 +194,7 @@ class Table:
                     {"action": o.action, "ev": round(o.ev, 2),
                      "fold_equity": o.fold_equity,
                      "equity_when_called": o.equity_when_called,
+                     "reraise": o.reraise,
                      "pot_fraction": o.pot_fraction}
                     for o in sorted(sc.options, key=lambda o: -o.ev)
                 ],
@@ -287,12 +288,12 @@ class Table:
         if seat is None:
             raise HTTPException(400, "no opponent to ask")
         rng = self.trackers[seat].to_range()
-        fold, continues = _response(h, hero, h.players[seat], self.bots[seat],
-                                    amount, rng)
-        eq_called = (equity_vs_range(hero.hole, continues, h.board,
+        resp = _response(h, hero, h.players[seat], self.bots[seat], amount, rng)
+        eq_called = (equity_vs_range(hero.hole, resp.calls, h.board,
                                      samples=4000, seed=17).equity
-                     if len(continues) else None)
-        return {"amount": amount, "fold": fold, "continue": 1.0 - fold,
+                     if len(resp.calls) else None)
+        return {"amount": amount, "fold": resp.fold, "continue": 1.0 - resp.fold,
+                "call": resp.call, "reraise": resp.reraise,
                 "equity_when_called": eq_called,
                 "pot_fraction": pot_fraction(h, hero, amount)}
 
