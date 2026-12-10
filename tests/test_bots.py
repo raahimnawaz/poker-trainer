@@ -304,3 +304,51 @@ def test_in_position_is_the_button_heads_up():
     h = Hand([Player("A", 200), Player("B", 200)], button=0, rng=random.Random(1))
     assert h.in_position(0) and not h.in_position(1)
     assert h.bb_seat == 1
+
+
+# ------------------------------------------------------------ postflop lines
+
+def _flop_after_open(flop: str, seed: int):
+    """Button raised to 5, big blind called; returns the hand on `flop`."""
+    rng = random.Random(seed)
+    while True:
+        h = Hand([Player("btn", 200), Player("bb", 200)], button=0, rng=rng)
+        fl = cards(flop)
+        if any(str(c) in {str(x) for x in fl} for p in h.players for c in p.hole):
+            continue
+        h.act(Action(ActionType.RAISE, 5))
+        h.act(Action(ActionType.CALL, 5))
+        h.board[:] = fl
+        return h
+
+
+def test_wetness_orders_boards():
+    from game.strength import wetness
+    assert wetness(cards("Kc 7d 2h")) < wetness(cards("Qh 5s 2c")) < wetness(cards("Jh Th 9c"))
+    assert wetness(cards("Ah Kh Qh")) == 1.0
+    assert wetness(cards("Ks Kd 4c")) == 0.0
+
+
+@pytest.mark.parametrize("archetype", ["nit", "tag", "lag", "station", "maniac"])
+def test_the_raiser_cbets_and_the_caller_rarely_leads(archetype):
+    """Before, raiser and caller bet the flop equally often (9-33%)."""
+    bot = RuleBot(ARCHETYPES[archetype], random.Random(1))
+    cbets = leads = 0
+    for i in range(400):
+        h = _flop_after_open(["Kc 7d 2h", "Jh Th 9c"][i % 2], seed=i)
+        leads += bot.act(h, h.players[1]).type is ActionType.BET
+        h.act(Action(ActionType.CHECK))
+        cbets += bot.act(h, h.players[0]).type is ActionType.BET
+    assert cbets / 400 > 0.35, f"{archetype} c-bets {cbets / 400:.0%}"
+    assert leads < cbets / 2, f"{archetype} leads {leads} vs c-bets {cbets}"
+
+
+def test_bets_are_smaller_on_dry_boards():
+    from game.bots import raise_menu
+    dry = _flop_after_open("Kc 7d 2h", 1)
+    wet = _flop_after_open("Jh Th 9c", 1)
+    for h in (dry, wet):
+        h.act(Action(ActionType.CHECK))
+    d = raise_menu(dry, dry.players[0], ARCHETYPES["tag"]).standard.amount
+    w = raise_menu(wet, wet.players[0], ARCHETYPES["tag"]).standard.amount
+    assert d < w

@@ -17,9 +17,9 @@ import random
 from dataclasses import dataclass
 
 from .personas import Persona
-from .state import Action, ActionType, Hand, Player
+from .state import Action, ActionType, Hand, Player, Street
 from .strength import (effective_strength, preflop_equity, preflop_vs_open,
-                       strength_table)
+                       strength_table, wetness)
 
 
 #: The price of the usual preflop spot: completing the small blind, or
@@ -55,8 +55,9 @@ OPEN_BB = 2.5            # first raise preflop, in big blinds (+0.5 per extra pl
 RERAISE_X = 3.0          # a 3-bet is to 3x the bet it raises
 LATER_X = 2.3            # a 4-bet or later is to 2.3x
 RERAISE_SHARE = 0.4      # each re-raise level uses this share of the last one's range
-#: Postflop bet as a share of the pot: 0.5 + 0.35 * aggression, so a nit bets
-#: ~0.6 pot and a maniac ~0.8. Value and bluffs use the same size.
+#: Postflop bet as a share of the pot: 0.33 + 0.2 * aggression + 0.3 * wetness,
+#: so ~0.4 pot on a dry board and ~0.6-0.75 on a draw-heavy one. Value and
+#: bluffs use the same size.
 #: A raise that would put this much of the stack in goes all in instead.
 COMMIT = 0.40
 #: All-in for value is only on the table in a raising war (facing a 3-bet or
@@ -100,7 +101,9 @@ def raise_menu(hand: Hand, me: Player, p: Persona) -> RaiseMenu:
     else:
         owed = hand.current_bet - me.committed
         if hand.current_bet == 0:
-            target = round((0.5 + 0.35 * p.aggression) * hand.pot)
+            # small on dry boards, bigger on draw-heavy ones
+            target = round((0.33 + 0.2 * p.aggression + 0.3 * wetness(hand.board))
+                           * hand.pot)
         else:
             target = round(hand.current_bet * RERAISE_X)
         behind = min(me.stack, max((q.stack for q in hand.in_hand if q is not me), default=0))
@@ -117,6 +120,18 @@ def raise_menu(hand: Hand, me: Player, p: Persona) -> RaiseMenu:
 #: `opponents` counts at this share. Without it a heads-up button folded as
 #: often as the big blind, and 61% of heads-up hands ended before the flop.
 IP_SHARE = 0.5
+#: Postflop play. The preflop raiser continuation-bets: on the flop its bet
+#: weight gains CBET * (0.4 + aggression) * (1 - 0.45 * wetness), and half of
+#: that on the turn -- about 50-65% of flops on a dry board, less on a wet
+#: one. A player who did not raise preflop and is out of position rarely
+#: leads into the raiser (LEAD_SHARE of its usual bet weight); checked to in
+#: position, it bluffs more (STAB). Facing a bet, being out of position costs
+#: equity it cannot realise, so its margin moves by POS_MARGIN.
+CBET = 1.5
+LEAD_SHARE = 0.35
+STAB = 1.4
+POS_MARGIN = 0.03
+
 #: The big blind has a blind in already, so calling a raise costs it less
 #: than anyone else and it defends wider than any other seat. Facing a raise
 #: in the big blind, `opponents` counts at this share.
@@ -145,6 +160,27 @@ def _soft(strength: float, threshold: float, temperature: float = 0.05) -> float
     than inflating it the way an additive noise term does.
     """
     return 1.0 / (1.0 + math.exp(-(strength - threshold) / temperature))
+
+
+@dataclass(frozen=True)
+class PostflopContext:
+    """Public facts about a postflop spot that shape a bot's line."""
+
+    aggressor: bool         # made the last raise before the flop
+    in_position: bool       # acts last after the flop
+    wet: float              # board wetness, 0-1
+    street: Street
+
+
+def _postflop_context(hand: Hand, me: Player) -> PostflopContext:
+    raisers = [name for street, name, text, _ in hand.log
+               if street is Street.PREFLOP and text.startswith("raise")]
+    return PostflopContext(
+        aggressor=bool(raisers) and raisers[-1] == me.name,
+        in_position=hand.in_position(hand.players.index(me)),
+        wet=wetness(hand.board),
+        street=hand.street,
+    )
 
 
 @dataclass
@@ -195,6 +231,7 @@ class RuleBot:
 
         menu = raise_menu(hand, me, p)
         self._menu = menu
+        self._ctx = _postflop_context(hand, me) if hand.board else None
         if not hand.board:
             opponents = len(hand.in_hand) - 1
             seat = hand.players.index(me)
@@ -291,7 +328,9 @@ class RuleBot:
             # concluded that jamming 398 into a pot of 4 was the best play.
             # `margin` is how far from the break-even price a persona is willing
             # to stray: negative for a station, positive for a nit.
-            keep_going = _soft(strength ** RANGE_K, price + _margin(p), temperature=0.12)
+            ctx: PostflopContext = self._ctx
+            margin = _margin(p) + (-POS_MARGIN if ctx.in_position else POS_MARGIN)
+            keep_going = _soft(strength ** RANGE_K, price + margin, temperature=0.12)
 
             if strength > 0.80:
                 self._add_aggression(w, by_type, p, strength,
@@ -312,13 +351,27 @@ class RuleBot:
             if strength > 0.92:
                 w.update({a: 0.0 for a in by_type.get(ActionType.FOLD, [])})
         else:
+            ctx = self._ctx
             self._add(w, by_type, ActionType.CHECK, 1.0)
+            # Leading into the preflop raiser from out of position is rare;
+            # checked to in position, a weak hand takes a stab more often.
+            leading = not ctx.aggressor and not ctx.in_position
+            value_scale = LEAD_SHARE if leading else 1.0 + 0.4 * ctx.wet  # protect on wet boards
+            bluff_scale = (LEAD_SHARE if leading
+                           else STAB if ctx.in_position and not ctx.aggressor else 1.0)
             if strength > 0.65:
                 self._add_aggression(w, by_type, p, strength,
-                                     weight=1.6 * p.aggression * strength)
+                                     weight=1.6 * p.aggression * strength * value_scale)
             elif strength < 0.35:
                 self._add_aggression(w, by_type, p, strength,
-                                     weight=1.4 * p.bluff_freq)
+                                     weight=1.4 * p.bluff_freq * bluff_scale)
+            if ctx.aggressor and ctx.street in (Street.FLOP, Street.TURN):
+                # the continuation bet: the raiser keeps the initiative with
+                # much of its range, less on boards that hit the caller
+                cbet = CBET * (0.4 + p.aggression) * (1.0 - 0.45 * ctx.wet)
+                if ctx.street is Street.TURN:
+                    cbet *= 0.5
+                self._add_aggression(w, by_type, p, strength, weight=cbet)
 
     # ------------------------------------------------------------ helpers
 

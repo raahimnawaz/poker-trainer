@@ -181,3 +181,37 @@ def effective_strength(hole, board, table: dict | None = None) -> float:
     made = (table_strength(hole, table) if table is not None
             else showdown_strength(hole, board))
     return max(made, draw_value(hole, board) * (1.0 - made) + made * 0.85)
+
+
+def wetness(board) -> float:
+    """Cached by board; see `_wetness`."""
+    return _wetness(tuple(str(c) for c in board))
+
+
+@functools.lru_cache(maxsize=4096)
+def _wetness(board: tuple[str, ...]) -> float:
+    """How draw-heavy a board is, 0 (dry, e.g. K72 rainbow) to 1 (e.g. JT9 two-tone).
+
+    Two parts, added and capped at 1:
+
+      * flush: two of a suit 0.35, three or more 0.6 (a flush is possible);
+      * straight: the most distinct ranks inside any five-rank window
+        (ace counted high and low), 2 -> 0.2, 3 -> 0.45, 4+ -> 0.6.
+
+    A paired board scales the total by 0.7: fewer live draws, and the pair
+    itself is what hands are built around. Public cards only, so a bot that
+    reads it stays a function range inference can invert.
+    """
+    if not board:
+        return 0.0
+    suits = [c[1] for c in board]
+    ranks = ["23456789TJQKA".index(c[0]) + 2 for c in board]
+    top_suit = max(suits.count(s) for s in set(suits))
+    flush = 0.6 if top_suit >= 3 else 0.35 if top_suit == 2 else 0.0
+    distinct = set(ranks) | ({1} if 14 in ranks else set())
+    window = max(sum(1 for r in distinct if lo <= r <= lo + 4) for lo in range(1, 11))
+    straight = {0: 0.0, 1: 0.0, 2: 0.2, 3: 0.45}.get(window, 0.6)
+    wet = min(1.0, flush + straight)
+    if len(set(ranks)) < len(ranks):
+        wet *= 0.7
+    return wet

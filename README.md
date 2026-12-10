@@ -185,6 +185,16 @@ hands per table: preflop all-ins 2-8% of hands (from 24-63%), and five-handed
 23% of hands end before the flop (from 42%). Heads-up, 51% end before the
 flop (from 80%); it was 61% until the bots learned position.
 
+**After the flop, bots read the board and position.** A board's wetness
+(`game/strength.py`: flush and straight draws, 0 for K72 rainbow, 0.8 for
+JT9 two-tone) sets bet size, 0.33 + 0.2 x aggression + 0.3 x wetness of the
+pot. The preflop raiser continuation-bets: heads-up it bets 49-70% of dry
+flops and 42-64% of wet ones by persona. The caller, out of position,
+leads into the raiser 4-16% of the time, and in position it stabs more when
+checked to. Facing a bet, out of position costs 3 points of margin. Before
+this, raiser and caller bet the flop equally (9-33%) at one size on every
+board.
+
 **Personas are vectors, not categories.** Named archetypes are regions of a
 continuous parameter space, and each bot samples its own point. A model trained
 against four fixed opponents would learn four-way classification; against a
