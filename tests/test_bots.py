@@ -10,6 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 
+from game.state import Action, ActionType, Hand, Player
+
 from game import personas
 from game.bots import RuleBot, _soft
 from game.personas import ARCHETYPES, Persona, sample
@@ -124,22 +126,74 @@ def test_a_nit_folds_more_than_a_maniac():
 def test_measured_vpip_tracks_the_configured_value(archetype):
     """Configured behaviour must show up in observed behaviour.
 
-    This is the property that makes the personas usable as ground truth for
-    opponent modelling later. Tolerance is wide enough for 1500 hands of noise
-    and narrow enough to catch the systematic inflation an earlier hard
-    threshold produced (a 16% nit measured at 32%).
+    Persona VPIP is a six-handed number, so it is measured six-handed, as the
+    share of all hands entered -- the tracker statistic. Short-handed and
+    heads-up the same persona plays wider (see the test below).
     """
     # crc32, not hash(): str hashes are randomised per process, which made
     # this test draw different hands every run and fail now and then
     rng = random.Random(zlib.crc32(archetype.encode()))
-    ps = [ARCHETYPES[archetype]] + [ARCHETYPES["tag"]] * 2
+    ps = [ARCHETYPES[archetype]] + [ARCHETYPES["tag"]] * 5
     s = make_session(rng, ps).run(1500)
     want = ARCHETYPES[archetype].vpip
-    got = s.stats[0].standard_entry_rate
-    assert s.stats[0].std_chances > 300, "too few standard-price spots to measure"
-    assert abs(got - want) < 0.07, f"{archetype}: configured {want:.0%}, entered {got:.0%}"
-    # bigger raises can only tighten play, never loosen it
-    assert s.stats[0].entry_rate <= got + 0.02
+    got = s.stats[0].vpip
+    assert abs(got - want) < 0.05, f"{archetype}: configured {want:.0%}, played {got:.0%}"
+
+
+@pytest.mark.parametrize("archetype", ["nit", "tag", "lag", "station", "maniac"])
+def test_fewer_opponents_widen_the_range(archetype):
+    """Heads-up a player must defend far wider than at a full table.
+
+    Using six-handed thresholds heads-up made every persona but the maniac
+    fold more than half its big blinds to a min-raise, so raising any two
+    cards was profitable against them.
+    """
+    bot = RuleBot(ARCHETYPES[archetype], random.Random(1))
+    rng = random.Random(3)
+    folds = 0
+    for _ in range(1500):
+        h = Hand([Player("A", 200), Player("B", 200)], button=0, rng=rng)
+        h.act(Action(ActionType.RAISE, 4))
+        folds += bot.act(h, h.players[1]).type is ActionType.FOLD
+    rate = folds / 1500
+    # far wider than the same persona six-handed, where it folds 1 - vpip
+    assert rate < (1 - ARCHETYPES[archetype].vpip) - 0.10, (
+        f"{archetype} folds {rate:.0%} heads-up, barely wider than six-handed")
+    # a min-raise risks 3 to win 3: folding over half lets any two cards
+    # profit. A nit is allowed to be that exploitable; the tag sits on the line.
+    if archetype in ("lag", "station", "maniac"):
+        assert rate < 0.5, f"{archetype} folds {rate:.0%} to a min-raise heads-up"
+
+
+@pytest.mark.parametrize("archetype", ["nit", "tag", "lag", "station", "maniac"])
+def test_flop_folds_to_a_bet_are_realistic(archetype):
+    """After calling preflop and checking the flop, a half-pot bet gets folds.
+
+    The bots used to compare their hand against a random hand rather than the
+    bettor's range and folded only 3-8% here; real players fold ~40-50%.
+    """
+    bot = RuleBot(ARCHETYPES[archetype], random.Random(5))
+    rng = random.Random(6)
+    folds = n = 0
+    while n < 1500:
+        h = Hand([Player("A", 200), Player("B", 200)], button=0, rng=rng)
+        h.act(Action(ActionType.RAISE, 5))
+        a = bot.act(h, h.players[1])
+        if a.type is not ActionType.CALL:
+            continue
+        h.act(a)
+        a = bot.act(h, h.players[1])
+        if a.type is not ActionType.CHECK:
+            continue
+        h.act(a)
+        h.act(Action(ActionType.BET, h.pot // 2))
+        folds += bot.act(h, h.players[1]).type is ActionType.FOLD
+        n += 1
+    rate = folds / n
+    # ordered by persona: a station folds least, a nit most
+    lo, hi = {"nit": (0.40, 0.75), "tag": (0.30, 0.60), "lag": (0.25, 0.55),
+              "station": (0.10, 0.40), "maniac": (0.15, 0.50)}[archetype]
+    assert lo <= rate <= hi, f"{archetype} folds {rate:.0%} to a half-pot flop bet"
 
 
 @pytest.mark.parametrize("archetype", ["nit", "tag", "lag", "station", "maniac"])

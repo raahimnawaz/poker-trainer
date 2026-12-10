@@ -136,10 +136,24 @@ leaving it out (as the scorer did until 2026-12-09) overstated fold equity, on
 30 postflop spots from 83% to 41% for an all-in. Preflop, the bots now read
 price too: above the standard price (a quarter of the pot, what completing the
 small blind costs) they continue only with the equity to pay for the call
-against a typical opening range (`vs_open`, built by
-`scripts/build_preflop_vs_open.py`), so a shove folds out more than a
-min-raise. A persona's `vpip` is therefore its entry rate at the standard
-price; overall entry sits lower by however hard the table raises.
+against the raiser's likely range: a typical opening range (`vs_open`,
+built by `scripts/build_preflop_vs_open.py`), blended toward a random hand when
+few players are in and the raise is small. So a shove folds out more than a
+min-raise.
+
+**Ranges depend on the table.** A persona's `vpip` and `pfr` are six-handed
+numbers, the way tracking sites quote them, and measure within 3 points
+six-handed (the station's PFR runs 14% against 8%). With fewer opponents
+in the hand a bot plays wider: a hand at percentile s beats k random hands
+about s^k of the time, so the threshold t moves to t^(3.2/k), where 3.2 is
+fitted to the six-handed numbers. Before this (2026-12-10), heads-up bots used
+six-handed thresholds and folded their big blind to a min-raise 42–90% of the
+time; raising any two cards beat every persona but the maniac. Now: nit 70%,
+tag 49%, lag 25%, station 18%, maniac 8%. Postflop, a bot facing a bet judges
+its hand against the bettor's range, modelled as the better of two random
+hands, instead of against one random hand. It used to fold to a half-pot flop
+bet 3–8% of the time; now 29–45% (station least, tag most), near the 40–50%
+real players fold to a flop bet.
 
 **Personas are vectors, not categories.** Named archetypes are regions of a
 continuous parameter space, and each bot samples its own point. A model trained

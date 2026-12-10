@@ -18,7 +18,8 @@ from dataclasses import dataclass
 
 from .personas import Persona
 from .state import Action, ActionType, Hand, Player
-from .strength import effective_strength, preflop_vs_open, strength_table
+from .strength import (effective_strength, preflop_equity, preflop_vs_open,
+                       strength_table)
 
 
 #: The price of the usual preflop spot: completing the small blind, or
@@ -26,6 +27,28 @@ from .strength import effective_strength, preflop_vs_open, strength_table
 #: of the pot after calling. VPIP and PFR are calibrated at this price, so the
 #: price gate below only ever tightens play above it.
 STANDARD_PRICE = 0.25
+
+
+#: Persona VPIP and PFR are six-handed numbers, as tracking sites quote them.
+#: A range is widened or narrowed for the opponents actually still in the
+#: hand: a hand at percentile s beats k random hands about s**k of the time,
+#: so keeping that chance fixed moves the threshold t to t ** (K_REF / k).
+#: K_REF is the average number of opponents a six-handed player faces at
+#: their first preflop decision, fitted so a six-max table measures the
+#: configured VPIP (see test_measured_vpip_tracks_the_configured_value).
+K_REF = 3.2
+
+#: Facing a bet postflop, the bettor's range is stronger than a random hand.
+#: It is modelled as the better of RANGE_K random hands, so a hand that beats
+#: a share s of random holdings beats about s**RANGE_K of the betting range.
+#: Before this the bots compared against a random hand and folded to a
+#: half-pot flop bet only 3-8% of the time; real players fold ~40-50%.
+RANGE_K = 2.0
+
+
+def _width(threshold: float, opponents: int) -> float:
+    """A six-handed percentile threshold, moved to `opponents` opponents."""
+    return threshold ** (K_REF / max(1, opponents))
 
 
 def _margin(p: Persona) -> float:
@@ -94,8 +117,20 @@ class RuleBot:
             by_type.setdefault(a.type, []).append(a)
 
         if not hand.board:
+            opponents = len(hand.in_hand) - 1
+            # Equity against the raiser. A small raise heads-up comes from a
+            # wide range, close to random; a small raise at a full table from
+            # a typical opening range; a big raise from a typical opening
+            # range or tighter, whatever the table. So the blend toward a
+            # random hand shrinks with the opponents left and with the size,
+            # and is gone by a raise priced at 45% of the pot (a shove).
+            to_pay = hand.current_bet - me.committed
+            price_now = to_pay / (hand.pot + to_pay) if to_pay > 0 else 0.0
+            wide = max(0.0, min(1.0, 1.0 - (price_now - STANDARD_PRICE) / 0.20))
+            vs_open = preflop_vs_open(me.hole)
+            vs_raiser = vs_open + (preflop_equity(me.hole) - vs_open) * wide / max(1, opponents)
             self._preflop(weights, by_type, p, strength, to_call, price,
-                          preflop_vs_open(me.hole))
+                          vs_raiser, opponents)
         else:
             self._postflop(weights, by_type, p, strength, price, to_call)
 
@@ -113,7 +148,8 @@ class RuleBot:
     # ------------------------------------------------------------ streets
 
     def _preflop(self, w, by_type, p: Persona, strength: float,
-                 to_call: int, price: float = 0.0, vs_open: float = 1.0) -> None:
+                 to_call: int, price: float = 0.0, vs_open: float = 1.0,
+                 opponents: int = round(K_REF)) -> None:
         """`strength` is the hand's percentile among the 169 classes.
 
         Thresholds are soft rather than hard. A hard cutoff plus a separate
@@ -123,8 +159,8 @@ class RuleBot:
         just above it sometimes fold, hands just below sometimes play, and the
         two roughly cancel, so the measured frequency tracks the parameter.
         """
-        plays = _soft(strength, 1.0 - p.vpip)
-        raises = _soft(strength, 1.0 - p.pfr)
+        plays = _soft(strength, _width(1.0 - p.vpip, opponents))
+        raises = _soft(strength, _width(1.0 - p.pfr, opponents))
 
         # Facing more than the standard price, continue only with the equity
         # to pay for it -- against a typical opening range, not a random hand,
@@ -164,7 +200,7 @@ class RuleBot:
             # concluded that jamming 398 into a pot of 4 was the best play.
             # `margin` is how far from the break-even price a persona is willing
             # to stray: negative for a station, positive for a nit.
-            keep_going = _soft(strength, price + _margin(p), temperature=0.12)
+            keep_going = _soft(strength ** RANGE_K, price + _margin(p), temperature=0.12)
 
             if strength > 0.80:
                 self._add_aggression(w, by_type, p, strength,
